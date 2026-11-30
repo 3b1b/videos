@@ -2276,3 +2276,235 @@ class BinarySearchIntroduction(TurboScene):
         self.set_camera_target_position(0, 0, 0, (-1.50, -2.66, 0.02), 2.70, drift_time=3)
         turbo.move_to_row(n - 1)
         self.wait(2)
+
+
+class BinarySearchExample(TurboScene):
+    def __init__(self, key_monsters, decoy_monsters, *args, **kwargs):
+        n = perfect_quadrant_explorer_num_rows(6)
+        super().__init__(n, list(key_monsters) + list(decoy_monsters), *args, **kwargs)
+
+    def construct(self):
+        # Add the grid, and run the full strategy on this board's hand-placed monsters
+        self.add(self.grid, self.turbo)
+        turbo = TurboController(self)
+        turbo.move_speed = 10
+        n = self.grid.n
+
+        # Surround the full board with a yellow box, which will follow the current subproblem
+        self.subproblem_box = SurroundingRectangle(
+            self.grid.tiles,
+            fill_opacity=0,
+            stroke_width=2.5,
+            stroke_color=YELLOW,
+            buff=0
+        ).match_z(self.grid.tiles)
+        self.box_extent = (0, n - 2, 0, n - 1)
+        self.play(FadeIn(self.subproblem_box))
+
+        self.reach_bottom(turbo, n)
+
+        # Let the finished board sit, with turbo safely at the bottom
+        self.wait(3)
+
+    def show_subproblem(self, c_lo, c_hi, r_top, r_bot):
+        # Slide the yellow box over to surround the given subproblem
+        extent = (c_lo, c_hi, r_top, r_bot)
+        if extent == self.box_extent:
+            return
+        new_box = SurroundingRectangle(
+            Group(self.grid.get_tile(c_lo, r_top), self.grid.get_tile(c_hi, r_bot)),
+            fill_opacity=0,
+            stroke_width=2.5,
+            stroke_color=YELLOW,
+            buff=0
+        ).match_z(self.grid.tiles)
+        self.play(Transform(self.subproblem_box, new_box), run_time=0.75)
+        self.box_extent = extent
+
+    def reach_bottom(self, turbo, n):
+        # Top-level entry point: the whole board is one big subproblem, starting from the top-left corner
+        self.solve(turbo, n, 0, n - 2, 0, n - 1, [])
+
+    def retrace(self, turbo, path):
+        # Walk a known-safe path from the start, after a collision has sent turbo back there
+        for kind, value in path:
+            if kind == "col":
+                turbo.move_to_col(value)
+            elif kind == "row":
+                turbo.move_to_row(value)
+            else:
+                turbo.move(value)
+
+    def solve(self, turbo, n, c_lo, c_hi, r_top, r_bot, path):
+        # Get turbo from the top row of a subproblem to its bottom row, returning a monster found along the way (if any)
+        if r_top == r_bot:
+            return None, path
+
+        # Box in this subproblem, then try the middle column
+        self.show_subproblem(c_lo, c_hi, r_top, r_bot)
+        c_mid = c_lo + (c_hi - c_lo) // 2
+        turbo.move_to_col(c_mid)
+        if turbo.move_to_row(r_bot):
+            return None, path + [("col", c_mid), ("row", r_bot)]
+
+        # Found a monster, so see whether it's in the upper or lower half of the subproblem
+        c, r = [int(x) for x in turbo.last_monster_pos]
+        r_last = min(r_bot, n - 2)
+        if r - 1 - r_top < r_last - r:
+            return self.solve_upper(turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r)
+        return self.solve_lower(turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r)
+
+    def solve_lower(self, turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r):
+        # Go right up to the monster, and try to pass it on the left
+        above = path + [("col", c), ("row", r - 1)]
+        self.retrace(turbo, above)
+        if turbo.move(LEFT):
+            turbo.move(DOWN)
+            _, sub_path = self.solve(turbo, n, c_lo, c - 1, r, r_bot, above + [("move", LEFT), ("move", DOWN)])
+            return (c, r), sub_path
+
+        # Blocked on the left, which guarantees a way around on the right
+        self.retrace(turbo, above)
+        turbo.move(RIGHT)
+        turbo.move(DOWN)
+        _, sub_path = self.solve(turbo, n, c + 1, c_hi, r, r_bot, above + [("move", RIGHT), ("move", DOWN)])
+        return (c, r), sub_path
+
+    def solve_upper(self, turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r):
+        # Solve the upper-left quadrant, then the upper-right, looking for any monster whose lane we can use
+        for i, (q_lo, q_hi) in enumerate([(c_lo, c - 1), (c + 1, c_hi)]):
+            if i == 0:
+                self.retrace(turbo, path)
+            else:
+                turbo.move_to_row(r_top)
+            found, q_path = self.solve(turbo, n, q_lo, q_hi, r_top, r - 1, path)
+
+            # Nothing turned up on the way down, so comprehensively sweep the quadrant
+            if found is None:
+                found = self.sweep_quadrant(turbo, q_lo, q_hi, r_top, r - 1)
+                if found is not None:
+                    self.retrace(turbo, q_path)
+
+            # Step into the monster's row, slide over to the found monster's column, and take its lane down
+            if found is not None:
+                turbo.move(DOWN)
+                turbo.move_to_col(found[0])
+                turbo.move_to_row(r_bot)
+                return (c, r), q_path + [("move", DOWN), ("col", found[0]), ("row", r_bot)]
+
+        # Eerie silence -- both quadrants are empty, so go back to the square above the monster
+        turbo.move_to_row(r_top)
+        turbo.move_to_col(c)
+        turbo.move_to_row(r - 1)
+        above = path + [("col", c), ("row", r - 1)]
+
+        # Try to get around on the left, and underneath
+        turbo.move(LEFT)
+        turbo.move(DOWN)
+        if turbo.move(DOWN):
+            turbo.move(RIGHT)
+            turbo.move_to_row(r_bot)
+            return (c, r), above + [("move", LEFT), ("move", DOWN), ("move", DOWN), ("move", RIGHT), ("row", r_bot)]
+
+        # Blocked on the left, which guarantees a way around on the right
+        self.retrace(turbo, above)
+        turbo.move(RIGHT)
+        turbo.move(DOWN)
+        turbo.move(DOWN)
+        turbo.move(LEFT)
+        turbo.move_to_row(r_bot)
+        return (c, r), above + [("move", RIGHT), ("move", DOWN), ("move", DOWN), ("move", LEFT), ("row", r_bot)]
+
+    def sweep_quadrant(self, turbo, c_lo, c_hi, r_top, r_bot):
+        # Zigzag up through every row of the quadrant until a monster turns up
+        if not turbo.move_to_col(c_lo):
+            return tuple(int(x) for x in turbo.last_monster_pos)
+        heading_right = True
+        for row in range(r_bot, r_top, -1):
+            if not turbo.move_to_col(c_hi if heading_right else c_lo):
+                return tuple(int(x) for x in turbo.last_monster_pos)
+            heading_right = not heading_right
+            if row - 1 > r_top and not turbo.move(UP):
+                return tuple(int(x) for x in turbo.last_monster_pos)
+        return None
+
+
+class BinarySearchExample1(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # Worst case: five lower-half levels, each with the left pass blocked, so every level costs two attempts
+        super().__init__([
+            (31, 34), (30, 33), (47, 50), (46, 49), (55, 57), (54, 56), (59, 60), (58, 59),
+            (61, 62), (60, 61),
+        ], [
+            (35, 1), (11, 2), (12, 3), (9, 4), (1, 5), (44, 6), (49, 7), (41, 8),
+            (0, 9), (37, 10), (5, 11), (45, 12), (23, 13), (33, 14), (38, 15), (13, 16),
+            (21, 17), (22, 18), (10, 19), (28, 20), (26, 21), (16, 22), (34, 23), (17, 24),
+            (3, 25), (6, 26), (2, 27), (7, 28), (18, 29), (40, 30), (62, 31), (52, 32),
+            (57, 35), (51, 36), (29, 37), (25, 38), (15, 39), (48, 40), (36, 41), (4, 42),
+            (20, 43), (42, 44), (32, 45), (8, 46), (27, 47), (56, 48), (24, 51), (19, 52),
+            (43, 53), (53, 54), (14, 55), (50, 58),
+        ], *args, **kwargs)
+
+
+class BinarySearchExample2(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # Lower-half chain where some left passes succeed and some get blocked, sending turbo right
+        super().__init__([
+            (31, 36), (15, 50), (14, 49), (23, 57), (19, 60), (18, 59), (21, 62), (20, 61),
+        ], [
+            (1, 1), (49, 2), (52, 3), (48, 4), (3, 5), (54, 6), (7, 7), (40, 8),
+            (51, 9), (50, 10), (30, 11), (10, 12), (61, 13), (37, 14), (45, 15), (17, 16),
+            (5, 17), (33, 18), (36, 19), (56, 20), (46, 21), (35, 22), (13, 23), (39, 24),
+            (55, 25), (27, 26), (28, 27), (11, 28), (44, 29), (22, 30), (26, 31), (38, 32),
+            (43, 33), (9, 34), (4, 35), (0, 37), (59, 38), (34, 39), (42, 40), (53, 41),
+            (12, 42), (47, 43), (8, 44), (25, 45), (62, 46), (32, 47), (29, 48), (60, 51),
+            (2, 52), (16, 53), (41, 54), (58, 55), (6, 56), (24, 58),
+        ], *args, **kwargs)
+
+
+class BinarySearchExample3(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # Upper-half chain: recursion spirals into the upper-left, then an empty upper-left, an upper-right, and an eerie silence
+        super().__init__([
+            (31, 31), (15, 15), (7, 7), (3, 3), (5, 1), (4, 2),
+        ], [
+            (48, 4), (35, 5), (12, 6), (44, 8), (14, 9), (42, 10), (32, 11), (30, 12),
+            (16, 13), (20, 14), (47, 16), (28, 17), (29, 18), (23, 19), (57, 20), (6, 21),
+            (46, 22), (62, 23), (50, 24), (43, 25), (54, 26), (61, 27), (39, 28), (9, 29),
+            (8, 30), (34, 32), (36, 33), (10, 34), (21, 35), (58, 36), (53, 37), (24, 38),
+            (13, 39), (33, 40), (0, 41), (59, 42), (18, 43), (27, 44), (2, 45), (22, 46),
+            (1, 47), (25, 48), (38, 49), (26, 50), (11, 51), (52, 52), (51, 53), (55, 54),
+            (41, 55), (17, 56), (37, 57), (60, 58), (49, 59), (45, 60), (19, 61), (40, 62),
+        ], *args, **kwargs)
+
+
+class BinarySearchExample4(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # Lower-half levels, then an upper-half level where the sweep of the upper-left turns up a monster
+        super().__init__([
+            (31, 37), (15, 53), (7, 58), (6, 57), (11, 60), (8, 59),
+        ], [
+            (34, 1), (44, 2), (12, 3), (48, 4), (14, 5), (29, 6), (54, 7), (61, 8),
+            (49, 9), (20, 10), (10, 11), (30, 12), (58, 13), (47, 14), (27, 15), (3, 16),
+            (41, 17), (62, 18), (50, 19), (57, 20), (21, 21), (60, 22), (1, 23), (32, 24),
+            (45, 25), (4, 26), (36, 27), (18, 28), (59, 29), (52, 30), (9, 31), (23, 32),
+            (13, 33), (39, 34), (16, 35), (55, 36), (26, 38), (51, 39), (37, 40), (2, 41),
+            (53, 42), (25, 43), (42, 44), (28, 45), (35, 46), (46, 47), (33, 48), (5, 49),
+            (43, 50), (17, 51), (38, 52), (24, 54), (22, 55), (0, 56), (19, 61), (40, 62),
+        ], *args, **kwargs)
+
+
+class BinarySearchExample5(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # An upper-half level, then a lower-half level, then a spiral through empty upper-lefts into the upper-right and an eerie silence
+        super().__init__([
+            (31, 30), (15, 15), (14, 14), (23, 22), (27, 18), (29, 16), (28, 17),
+        ], [
+            (60, 1), (30, 2), (42, 3), (59, 4), (3, 5), (43, 6), (37, 7), (61, 8),
+            (5, 9), (46, 10), (56, 11), (10, 12), (34, 13), (47, 19), (39, 20), (24, 21),
+            (62, 23), (0, 24), (17, 25), (25, 26), (49, 27), (32, 28), (55, 29), (48, 31),
+            (8, 32), (1, 33), (21, 34), (11, 35), (6, 36), (18, 37), (44, 38), (45, 39),
+            (57, 40), (26, 41), (40, 42), (54, 43), (13, 44), (2, 45), (51, 46), (12, 47),
+            (52, 48), (53, 49), (19, 50), (33, 51), (4, 52), (36, 53), (35, 54), (20, 55),
+            (58, 56), (22, 57), (50, 58), (7, 59), (16, 60), (41, 61), (38, 62),
+        ], *args, **kwargs)
