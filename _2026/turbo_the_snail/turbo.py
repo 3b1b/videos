@@ -1252,7 +1252,7 @@ class QuadrantExplorerPart1(TurboScene):
         # Show the maximum size of the subproblems
         self.wait(2)
         brace = Brace(quadrant, UP, buff=0)
-        label = brace.get_tex(R"\le \frac{N}{2}", font_size=30).set_stroke(width=10, color=BLACK, behind=True)
+        label = brace.get_tex(R"\le \frac{N}{2}", font_size=30).set_stroke(width=5, color=BLACK, behind=True)
         self.play(AnimationGroup(GrowFromEdge(brace, DOWN), Write(label), lag_ratio=0.6), run_time=2)
 
         # Brute force the right side
@@ -1841,7 +1841,7 @@ class BinarySearchIntroduction(TurboScene):
             buff=0
         ).match_z(self.grid.tiles)
         brace = Brace(box, UP, buff=0)
-        label = brace.get_tex("N").set_stroke(width=10, color=BLACK, behind=True)
+        label = brace.get_tex("N").set_stroke(width=5, color=BLACK, behind=True)
         self.camera.frame.save_state()
         self.play(
             FadeIn(box),
@@ -1862,11 +1862,11 @@ class BinarySearchIntroduction(TurboScene):
             buff=0
         ).match_z(self.grid.tiles)
         new_brace = Brace(quadrant_box, UP, buff=0)
-        new_label = new_brace.get_tex(R"\approx \frac{N}{2}", font_size=35).set_stroke(width=10, color=BLACK, behind=True)
+        new_label = new_brace.get_tex(R"\approx \frac{N}{2}", font_size=35).set_stroke(width=5, color=BLACK, behind=True)
         self.play(
             ReplacementTransform(box, quadrant_box),
             ReplacementTransform(brace, new_brace),
-            ReplacementTransform(label, new_label),
+            TransformMatchingShapes(label, new_label, run_time=1),
             self.camera.frame.animate.restore()
         )
         self.wait(2)
@@ -1946,7 +1946,7 @@ class BinarySearchIntroduction(TurboScene):
         split_quadrants = get_sub_quadrants(monster3_pos)
         split_braces = VGroup(*[Brace(rect, UP, buff=0) for rect in split_quadrants])
         split_labels = VGroup(*[
-            brace.get_tex(R"\approx \frac{N}{4}", font_size=35).set_stroke(width=10, color=BLACK, behind=True)
+            brace.get_tex(R"\approx \frac{N}{4}", font_size=35).set_stroke(width=5, color=BLACK, behind=True)
             for brace in split_braces
         ]).set_z_index(100)
         label_copies = [new_label.copy() for _ in range(3)]
