@@ -184,6 +184,20 @@ def get_best_selection(counts, n_selected, n_restarts=20, max_iterations=1000):
     return set(np.where(best_selection)[0].tolist())
 
 
+def slow_start_rate(t, slow_fraction=1 / 3, slow_progress=0.08):
+    junction_slope = 1.5 * slow_progress / slow_fraction
+    if t < slow_fraction:
+        u = t / slow_fraction
+        return (-2 * u**3 + 3 * u**2) * slow_progress + (u**3 - u**2) * slow_fraction * junction_slope
+    length = 1 - slow_fraction
+    u = (t - slow_fraction) / length
+    return (
+        (2 * u**3 - 3 * u**2 + 1) * slow_progress
+        + (u**3 - 2 * u**2 + u) * length * junction_slope
+        + (-2 * u**3 + 3 * u**2)
+    )
+
+
 BASKET_SPOTS = {
     1: (-0.25, 0.25),
     2: (0, -0.2),
@@ -221,7 +235,7 @@ class FruitBaskets(InteractiveScene):
             (-x, -y + 0.1, 0),
             (x - 0.4, -y - 0.1, 0)
         ]
-        initial_families = Group(*[
+        grid_corner = Group(*[
             Group(
                 ImageMobject(
                     os.path.join(
@@ -237,8 +251,7 @@ class FruitBaskets(InteractiveScene):
                 )
             ).set_height(3.5).move_to(family_positions[i - 1])
             for i in range(1, 5)
-        ])
-        initial_families[3][1].shift(LEFT * 0.15 * initial_families[3][0].get_width())
+        ]).get_corner(UL)
         initial_indices = [0, 1, 10, 11]
         family_variants = [random.randint(1, 4) for i in range(100)]
         blanket_variants = [random.randint(1, 4) for i in range(100)]
@@ -261,24 +274,23 @@ class FruitBaskets(InteractiveScene):
                 )
             ).set_height(3.5)
             for i in range(100)
-        ]).arrange_in_grid(n_rows=10, n_cols=10).align_to(initial_families, UL)
+        ]).arrange_in_grid(n_rows=10, n_cols=10).align_to(grid_corner, UL)
         for family, variant in zip(families, family_variants):
             if variant == 4:
                 family[1].shift(LEFT * 0.15 * family[0].get_width())
-        rest_of_families = Group(*[family for index, family in enumerate(families) if index not in initial_indices])
+        rest_of_families = Group(*families[1:])
         rest_of_families.set_opacity(0)
-        self.add(initial_families, rest_of_families)
-        self.camera.frame.move_to(initial_families).set_height(initial_families.get_height() * 3)
+        self.add(families)
+        self.camera.frame.move_to(families[0]).set_width(families[0].get_height() * 3.3)
 
         # Zoom out to see all the families
+        zoom_run_time = 5
         self.play(
-            self.camera.frame.animate.match_x(families).set_height(families.get_height() * 2).align_to(families, UP).shift(UP * 2),
-            rest_of_families.animate(time_span=(0, 3)).set_opacity(1),
-            *[
-                ReplacementTransform(initial_family, families[index], time_span=(0, 3))
-                for initial_family, index in zip(initial_families, initial_indices)
-            ],
-            run_time=5
+            self.camera.frame.animate(
+                rate_func=lambda t: slow_start_rate(t, 2 / zoom_run_time, 0.05)
+            ).match_x(families).set_height(families.get_height() * 2).align_to(families, UP).shift(UP * 2),
+            rest_of_families.animate(time_span=(0, 2)).set_opacity(1),
+            run_time=zoom_run_time
         )
 
         # Show some representative baskets
@@ -439,6 +451,7 @@ class FruitBaskets(InteractiveScene):
                 cubes.add(cube)
                 family_cubes[index].add(cube)
                 cube_transforms.append(FadeTransform(fruit, cube))
+        cubes.set_gloss(0.1)
 
         self.play(
             self.camera.frame.animate(run_time=2).reorient(-24, 61, 0, (23.79, -24.72, -5.11), 127.09),
@@ -468,6 +481,7 @@ class FruitBaskets(InteractiveScene):
                 level += count
             family_cubes[index] = family_stack
             stack_prisms.add(family_stack)
+        stack_prisms.set_gloss(0.1)
         self.remove(cubes)
         self.add(stack_prisms)
         camera_location = frame.get_implied_camera_location()
@@ -533,36 +547,97 @@ class FruitBaskets(InteractiveScene):
             eye = frame.get_implied_camera_location()
             self.add(*opaque, *sorted(translucent, key=lambda mob: -get_norm(mob.get_center() - eye)))
 
+        def project_to_screen(point, camera_frame):
+            fixed = camera_frame.to_fixed_frame_point(point)
+            return fixed[:2] / (1 - fixed[2] * camera_frame.get_scale() / camera_frame.get_focal_distance())
+
+        def get_screen_bounds(points, camera_frame):
+            projected = np.array([project_to_screen(point, camera_frame) for point in points])
+            return projected.min(axis=0), projected.max(axis=0)
+
         tile_width = prisms[0].get_width()
         spacing = 1.6 * tile_width
-        camera_right = frame.get_orientation().as_matrix()[:, 0].copy()
-        camera_right[2] = 0
-        camera_right /= get_norm(camera_right)
         grid_center = prisms.get_center()
         grid_center[2] = 0
         selected_indices = list(selected)
         unselected_indices = list(dimmed)
-        left_offsets = get_cluster_offsets(len(selected_indices), spacing)
-        right_offsets = get_cluster_offsets(len(unselected_indices), spacing)
-        left_radius = max(get_norm(offset) for offset in left_offsets) + tile_width * (1 / np.sqrt(2) + 0.3)
-        right_radius = max(get_norm(offset) for offset in right_offsets) + tile_width * (1 / np.sqrt(2) + 0.3)
-        cluster_gap = 2.5 * tile_width
-        left_center = grid_center - camera_right * (left_radius + 0.5 * cluster_gap)
-        right_center = grid_center + camera_right * (right_radius + 0.5 * cluster_gap)
-        left_targets = assign_to_cluster(selected_indices, left_center, left_offsets)
-        right_targets = assign_to_cluster(unselected_indices, right_center, right_offsets)
+        top_offsets = get_cluster_offsets(len(selected_indices), spacing)
+        bottom_offsets = get_cluster_offsets(len(unselected_indices), spacing)
+        top_radius = max(get_norm(offset) for offset in top_offsets) + tile_width * (1 / np.sqrt(2) + 0.3)
+        bottom_radius = max(get_norm(offset) for offset in bottom_offsets) + tile_width * (1 / np.sqrt(2) + 0.3)
+        stack_heights = [family_cubes[index].get_depth() for index in range(len(families))]
+        camera_theta = frame.get_euler_angles()[0] / DEGREES
+        camera_phi = 72 * DEGREES
+        shelf_height = max(stack_heights) + 0.05 + (top_radius + bottom_radius) / np.tan(camera_phi) + 3 * tile_width
+        bottom_center = grid_center.copy()
+        top_center = grid_center + OUT * shelf_height
+        top_targets = assign_to_cluster(selected_indices, top_center, top_offsets)
+        bottom_targets = assign_to_cluster(unselected_indices, bottom_center, bottom_offsets)
 
-        selection_circle = Circle(radius=left_radius).set_stroke(YELLOW, 5)
-        selection_circle.move_to(left_center + OUT * 0.06).apply_depth_test()
+        def get_cluster_points(targets):
+            return [
+                target + tile_width * (dx * RIGHT + dy * UP) + dz * OUT
+                for index, target in targets.items()
+                for dx in (-0.5, 0.5)
+                for dy in (-0.5, 0.5)
+                for dz in (-0.05, 0.05 + stack_heights[index])
+            ]
+
+        top_points = get_cluster_points(top_targets) + [
+            top_center + top_radius * (np.cos(angle) * RIGHT + np.sin(angle) * UP)
+            for angle in np.linspace(0, TAU, 32)
+        ]
+        bottom_points = get_cluster_points(bottom_targets)
+        top_label = Text(f"{len(selected_indices)} chosen", font_size=34).fix_in_frame()
+        bottom_label = Text(f"{len(unselected_indices)} remaining", font_size=34).fix_in_frame()
+        label_buff = 0.2
+        label_height = max(top_label.get_height(), bottom_label.get_height())
+
+        target_frame = frame.copy()
+        target_frame.clear_updaters()
+        target_center = 0.5 * (top_center + bottom_center) + OUT * 0.5 * max(stack_heights)
+        target_height = frame.get_height()
+        all_points = top_points + bottom_points
+        for _ in range(6):
+            target_frame.reorient(camera_theta, camera_phi / DEGREES, 0, tuple(target_center), target_height)
+            low, high = get_screen_bounds(all_points, target_frame)
+            width_ratio = (high[0] - low[0]) / (0.9 * FRAME_WIDTH)
+            height_ratio = (high[1] - low[1]) / (0.8 * FRAME_HEIGHT - 2 * (label_height + label_buff))
+            target_height *= max(width_ratio, height_ratio)
+            target_frame.reorient(camera_theta, camera_phi / DEGREES, 0, tuple(target_center), target_height)
+            low, high = get_screen_bounds(all_points, target_frame)
+            screen_offset_x = 0.5 * (low[0] + high[0])
+            screen_offset_y = 0.5 * (low[1] + high[1])
+            camera_axes = target_frame.get_orientation().as_matrix()
+            target_center = target_center + target_frame.get_scale() * (
+                screen_offset_x * camera_axes[:, 0] + screen_offset_y * camera_axes[:, 1]
+            )
+        target_frame.reorient(camera_theta, camera_phi / DEGREES, 0, tuple(target_center), target_height)
+        top_low, top_high = get_screen_bounds(top_points, target_frame)
+        bottom_low, bottom_high = get_screen_bounds(bottom_points, target_frame)
+        top_label.move_to([0.5 * (top_low[0] + top_high[0]), top_high[1] + label_buff + 0.5 * top_label.get_height(), 0])
+        bottom_label.move_to([0.5 * (bottom_low[0] + bottom_high[0]), bottom_low[1] - label_buff - 0.5 * bottom_label.get_height(), 0])
+        horizontal_to_camera = target_frame.get_orientation().as_matrix()[:, 2].copy()
+        horizontal_to_camera[2] = 0
+        horizontal_to_camera /= get_norm(horizontal_to_camera)
+        light_target = UP * 100 + OUT * 100
+        symbol_position = np.array([
+            0.5 * (min(top_low[0], bottom_low[0]) + max(top_high[0], bottom_high[0])),
+            0.5 * (top_low[1] + bottom_high[1]),
+            0
+        ])
+
+        selection_circle = Circle(radius=top_radius).set_stroke(YELLOW, 5)
+        selection_circle.move_to(top_center + OUT * 0.06).apply_depth_test()
         move_animations = []
-        for index, target in left_targets.items():
+        for index, target in top_targets.items():
             shift = target - prisms[index].get_center()
             move_animations += [
                 prisms[index].animate.shift(shift),
                 family_cubes[index].animate.shift(shift),
                 FadeOut(highlights[index], shift=shift)
             ]
-        for index, target in right_targets.items():
+        for index, target in bottom_targets.items():
             shift = target - prisms[index].get_center()
             move_animations += [
                 prisms[index].animate.shift(shift),
@@ -575,17 +650,21 @@ class FruitBaskets(InteractiveScene):
             *[mob for index in unselected_indices for mob in (prisms[index], family_cubes[index])]
         )
         self.play(
-            self.camera.frame.animate.reorient(20, 83, 89, (21.28, -17.43, 4.04), 121.90),
+            self.camera.frame.animate.reorient(camera_theta, camera_phi / DEGREES, 0, tuple(target_center), target_height),
+            self.camera.light_source.animate.move_to(light_target),
             *move_animations,
             ShowCreation(selection_circle, time_span=(1, 2)),
+            Write(top_label, time_span=(1, 2)),
             run_time=2)
         unselected_mobs = [mob for index in unselected_indices for mob in (prisms[index], family_cubes[index])]
         order_for_transparency(
             [*[mob for index in selected_indices for mob in (prisms[index], family_cubes[index])], selection_circle],
             unselected_mobs
         )
-        self.play(*[mob.animate.set_opacity(1) for mob in unselected_mobs])
-        self.wait()
+        self.play(
+            *[mob.animate.set_opacity(1) for mob in unselected_mobs],
+            Write(bottom_label)
+        )
 
         # Spotlight one fruit at a time
         fruit_spotlights = [
@@ -593,14 +672,15 @@ class FruitBaskets(InteractiveScene):
             ("Pear", ["Apple", "Kumquat"]),
             ("Kumquat", ["Apple", "Pear"]),
         ]
-        comparison_symbol = Tex(R"\ge", font_size=50).fix_in_frame().shift(RIGHT * 0.6)
+        comparison_symbol = Tex(R"\ge", font_size=50).set_color(cube_colors["Apple"])
+        comparison_symbol.fix_in_frame().move_to(symbol_position)
         for i, (shown_name, faded_names) in enumerate(fruit_spotlights):
             order_for_transparency(
                 [*prisms, selection_circle, *fruit_prisms[shown_name]],
                 [prism for name in faded_names for prism in fruit_prisms[name]]
             )
             self.play(
-                FadeIn(comparison_symbol, time_span=(0.3, 1)) if i == 0 else comparison_symbol.animate.shift(LEFT * 0.4),
+                FadeIn(comparison_symbol, time_span=(0.3, 1)) if i == 0 else comparison_symbol.animate.set_color(cube_colors[shown_name]),
                 fruit_prisms[shown_name].animate.set_opacity(1),
                 *[fruit_prisms[name].animate.set_opacity(0.05) for name in faded_names]
             )
