@@ -239,21 +239,18 @@ class FruitBaskets(InteractiveScene):
             for i in range(1, 5)
         ])
         initial_families[3][1].shift(LEFT * 0.15 * initial_families[3][0].get_width())
-        self.play(
-            AnimationGroup(*[
-                FadeIn(family)
-                for family in initial_families
-            ], lag_ratio=0.3)
-        )
-
-        # Zoom out to see all the families
-        family_variants = [i + 1 if i < 4 else random.randint(1, 4) for i in range(100)]
+        initial_indices = [0, 1, 10, 11]
+        family_variants = [random.randint(1, 4) for i in range(100)]
+        blanket_variants = [random.randint(1, 4) for i in range(100)]
+        for variant, index in enumerate(initial_indices, start=1):
+            family_variants[index] = variant
+            blanket_variants[index] = variant
         families = Group(*[
             Group(
                 ImageMobject(
                     os.path.join(
                         CLAIRE_ASSETS_DIRECTORY,
-                        F"blanket_{i + 1 if i < 4 else random.randint(1, 4)}.png"
+                        F"blanket_{blanket_variants[i]}.png"
                     )
                 ),
                 ImageMobject(
@@ -268,22 +265,20 @@ class FruitBaskets(InteractiveScene):
         for family, variant in zip(families, family_variants):
             if variant == 4:
                 family[1].shift(LEFT * 0.15 * family[0].get_width())
-        rest_of_families = list(families[4:])
-        random.shuffle(rest_of_families)
+        rest_of_families = Group(*[family for index, family in enumerate(families) if index not in initial_indices])
+        rest_of_families.set_opacity(0)
+        self.add(initial_families, rest_of_families)
+        self.camera.frame.move_to(initial_families).set_height(initial_families.get_height() * 3)
+
+        # Zoom out to see all the families
         self.play(
-            self.camera.frame.animate.move_to(families).set_height(families.get_height() * 1.1),
-            AnimationGroup(
-                *[
-                    ReplacementTransform(initial_family, new_family)
-                    for initial_family, new_family in zip(initial_families, families[:4])
-                ],
-                *[
-                    FadeIn(family)
-                    for family in rest_of_families
-                ],
-                lag_ratio=0.01,
-                run_time=3
-            )
+            self.camera.frame.animate.match_x(families).set_height(families.get_height() * 2).align_to(families, UP).shift(UP * 2),
+            rest_of_families.animate(time_span=(0, 3)).set_opacity(1),
+            *[
+                ReplacementTransform(initial_family, families[index], time_span=(0, 3))
+                for initial_family, index in zip(initial_families, initial_indices)
+            ],
+            run_time=5
         )
 
         # Show some representative baskets
@@ -310,21 +305,18 @@ class FruitBaskets(InteractiveScene):
             10
         ).arrange(
             buff=1
-        ).match_y(
-            families
-        ).align_to(
-            families, LEFT
-        ).shift(
-            LEFT * 10
+        ).set_width(
+            families.get_width()
+        ).next_to(
+            families, DOWN, buff=15
         )
         self.play(
-            families.animate.set_opacity(0.2),
             AnimationGroup(*[FadeIn(basket) for basket in baskets], lag_ratio=0.1)
         )
 
         # Fill the baskets with fruits
         bunches = Group(*[
-            FruitBunch().next_to(basket, UP, buff=2)
+            FruitBunch(fruit_height=0.2 * basket.get_height()).next_to(basket, UP, buff=2)
             for basket in baskets if not isinstance(basket, Tex)
         ])
         for fruit_type in [Apple, Pear, Kumquat]:
@@ -334,11 +326,8 @@ class FruitBaskets(InteractiveScene):
                 for fruit in bunch
                 if isinstance(fruit, fruit_type)
             ]
-            self.play(
-                AnimationGroup(
-                    *[FadeIn(fruit) for fruit in fruits],
-                )
-            )
+            self.play(AnimationGroup(*[FadeIn(fruit) for fruit in fruits]))
+            self.wait(0.2)
         for bunch, basket in zip(bunches, list(baskets[:-2]) + [baskets[-1]]):
             bunch.generate_target()
             bunch.target.arrange_in_mound(max_width=basket[1].get_width() * 0.85)
@@ -361,10 +350,12 @@ class FruitBaskets(InteractiveScene):
                     MoveToTarget(bunch)
                 )
                 for bunch, basket in zip(bunches, list(baskets[:-2]) + [baskets[-1]])
-            ], lag_ratio=0.1)
+            ]),
+            run_time=0.7
         )
 
         # Hand a basket to every family
+        slow_mode = False
         representative_baskets = list(zip(list(baskets[:-2]) + [baskets[-1]], bunches))
         family_order = random.sample(range(len(families)), len(families))
         frame = self.camera.frame
@@ -387,7 +378,7 @@ class FruitBaskets(InteractiveScene):
         new_baskets = Group()
         for index in family_order[len(representative_baskets):]:
             basket = get_basket().match_width(representative_baskets[0][0])
-            bunch = FruitBunch().place_in_basket(basket)
+            bunch = FruitBunch(fruit_height=0.2 * basket.get_height()).place_in_basket(basket)
             new_basket = Group(basket, bunch).set_opacity(0)
             start = frame.get_center() + rotate_vector(RIGHT, random.uniform(0, TAU)) * (
                 off_screen_radius + 0.5 * np.hypot(new_basket.get_width(), new_basket.get_height())
@@ -406,12 +397,14 @@ class FruitBaskets(InteractiveScene):
         random.shuffle(new_deliveries)
         delivery_animations[len(representative_baskets):] = new_deliveries
         self.play(
-            AnimationGroup(*delivery_animations, lag_ratio=0.008, run_time=3),
-            FadeOut(baskets[-2]),
-            families.animate.set_opacity(1)
+            AnimationGroup(*delivery_animations, lag_ratio=0.008, run_time=1.5 if not slow_mode else 3),
+            FadeOut(baskets[-2], run_time=1),
+            families.animate(run_time=1.5 if not slow_mode else 3).set_opacity(1),
+            self.camera.frame.animate(run_time=1.5 if not slow_mode else 3).move_to(families) if slow_mode else Animation(Mobject())
         )
         baskets = Group(*[mob for pair in representative_baskets for mob in pair], *new_baskets)
-        self.wait(1)
+        if not slow_mode:
+            self.wait(1)
 
         # Abstract the view
         self.camera.light_source.move_to(families).shift(UP * 5 + OUT * 10)
@@ -448,10 +441,10 @@ class FruitBaskets(InteractiveScene):
                 cube_transforms.append(FadeTransform(fruit, cube))
 
         self.play(
-            self.camera.frame.animate(run_time=2).reorient(-25, 61, 0, (26.84, -24.62, -2.63), 55.06),
+            self.camera.frame.animate(run_time=2).reorient(-24, 61, 0, (23.79, -24.72, -5.11), 127.09),
             FadeOut(Group(families, basket_images)),
             FadeIn(prisms),
-            AnimationGroup(*cube_transforms, run_time=2)
+            AnimationGroup(*cube_transforms, time_span=(0.5, 2))
         )
 
         # Spotlight random picks of 51
@@ -486,14 +479,15 @@ class FruitBaskets(InteractiveScene):
             .apply_depth_test()
             for prism in prisms
         ]
-        self.set_camera_target_position(19, 33, 0, (23.79, -20.06, -0.40), 73.47, drift_time=4)
+        self.set_camera_target_position(18, 33, 0, (23.91, -28.57, -5.66), 140.67, drift_time=4 if not slow_mode else 15)
         family_fruit_counts = [[0] * len(stack_order) for family in families]
         for bunch, index in bunch_families:
             for fruit in bunch:
                 family_fruit_counts[index][stack_order[type(fruit).__name__]] += 1
         final_selection = get_best_selection(family_fruit_counts, 51)
-        for round_index in range(10):
-            if round_index < 9:
+        num_rounds = 10 if not slow_mode else 40
+        for round_index in range(num_rounds):
+            if round_index < num_rounds - 1:
                 selected = set(random.sample(range(len(families)), 51))
             else:
                 selected = final_selection
@@ -581,7 +575,7 @@ class FruitBaskets(InteractiveScene):
             *[mob for index in unselected_indices for mob in (prisms[index], family_cubes[index])]
         )
         self.play(
-            self.camera.frame.animate.reorient(21, 87, 0, (21.08, -16.44, 13.06), 79.01),
+            self.camera.frame.animate.reorient(20, 83, 89, (21.28, -17.43, 4.04), 121.90),
             *move_animations,
             ShowCreation(selection_circle, time_span=(1, 2)),
             run_time=2)
@@ -599,14 +593,14 @@ class FruitBaskets(InteractiveScene):
             ("Pear", ["Apple", "Kumquat"]),
             ("Kumquat", ["Apple", "Pear"]),
         ]
-        comparison_symbol = Tex(R"\ge", font_size=70).fix_in_frame()
+        comparison_symbol = Tex(R"\ge", font_size=50).fix_in_frame().shift(RIGHT * 0.6)
         for i, (shown_name, faded_names) in enumerate(fruit_spotlights):
             order_for_transparency(
                 [*prisms, selection_circle, *fruit_prisms[shown_name]],
                 [prism for name in faded_names for prism in fruit_prisms[name]]
             )
             self.play(
-                FadeIn(comparison_symbol, time_span=(0.3, 1)) if i == 0 else comparison_symbol.animate.shift(DOWN * 0.5),
+                FadeIn(comparison_symbol, time_span=(0.3, 1)) if i == 0 else comparison_symbol.animate.shift(LEFT * 0.4),
                 fruit_prisms[shown_name].animate.set_opacity(1),
                 *[fruit_prisms[name].animate.set_opacity(0.05) for name in faded_names]
             )
