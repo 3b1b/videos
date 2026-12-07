@@ -6,6 +6,11 @@ CLAIRE_ASSETS_DIRECTORY = os.path.join(
     "Claire_Ants_Puzzle_Assets"
 )
 
+SOUND_EFFECTS_DIRECTORY = os.path.join(
+    os.path.dirname(manim_config.file_writer.output_directory),
+    "sound_effects"
+)
+
 
 class Ant(Group):
     def __init__(self, red=False, show_glow=True):
@@ -17,6 +22,52 @@ class Ant(Group):
         self.set_height(2 * dot_radius)
 
 
+class Stopwatch(VGroup):
+    def __init__(self, label="t=", font="Consolas", font_size=48, equals_padding=0.2, decimal_squeeze=0.2):
+        self.label = label
+        self.font = font
+        self.font_size = font_size
+        template_string = f"{label}00.00s"
+        template = Text(template_string, font=font, font_size=font_size)
+        super().__init__(*template)
+        self.digit_slots = [i for i, char in enumerate(template_string) if char.isdigit()]
+        equals_index = template_string.index("=")
+        decimal_index = template_string.index(".")
+        char_width = template[self.digit_slots[1]].get_x() - template[self.digit_slots[0]].get_x()
+        self.slot_offsets = []
+        for i in range(len(template_string)):
+            offset = -equals_padding if i < equals_index else 0
+            if i > equals_index:
+                offset = equals_padding
+            if equals_index < i < decimal_index:
+                offset += decimal_squeeze
+            elif i > decimal_index:
+                offset -= decimal_squeeze
+            self.slot_offsets.append(offset * char_width * RIGHT)
+        self.digit_glyphs = {}
+        for digit in range(10):
+            digit_text = Text(f"{label}{digit}{digit}.{digit}{digit}s", font=font, font_size=font_size)
+            digit_text.shift(template[-1].get_center() - digit_text[-1].get_center())
+            self.digit_glyphs[str(digit)] = [digit_text[i].shift(self.slot_offsets[i]) for i in self.digit_slots]
+        for glyph, offset in zip(template, self.slot_offsets):
+            glyph.shift(offset)
+        self.reference_point = template[-1].get_center().copy()
+        self.showing_overflow = False
+
+    def set_value(self, value):
+        if value >= 99.995:
+            if not self.showing_overflow:
+                overflow_text = Text(f"{self.label}{value:.2f}s", font=self.font, font_size=self.font_size)
+                overflow_text.move_to(self.get_left(), aligned_edge=LEFT)
+                self.set_submobjects(list(overflow_text))
+                self.showing_overflow = True
+            return self
+        shift = self[-1].get_center() - self.reference_point
+        for k, (slot, digit) in enumerate(zip(self.digit_slots, f"{value:05.2f}".replace(".", ""))):
+            self[slot].become(self.digit_glyphs[digit][k]).shift(shift)
+        return self
+
+
 class Ants(InteractiveScene):
     def construct(self):
         # Add the circle and the ants
@@ -26,27 +77,55 @@ class Ants(InteractiveScene):
 
         n = 16
         initial_facing = 1
-        target_first_collision_time = 3
+        target_first_collision_time = 11
         first_collision_tolerance = 0.25
+        first_collision_clearance = 0.35
+        clockwise_fraction_range = (0.3, 0.7)
 
-        def get_first_collision_time(angles, turns):
+        def get_first_collision_info(angles, turns):
             directions = [initial_facing * (1 if turn_count % 2 == 0 else -1) for turn_count in turns]
             order = sorted(range(len(angles)), key=lambda i: angles[i])
-            collision_times = [
-                ((angles[order[(k + 1) % len(order)]] - angles[i]) % TAU) / (2 * TAU / 100)
-                for k, i in enumerate(order)
-                if directions[i] == 1 and directions[order[(k + 1) % len(order)]] == -1
-            ]
-            return min(collision_times) if collision_times else np.inf
+            first = None
+            for k, i in enumerate(order):
+                j = order[(k + 1) % len(order)]
+                if directions[i] == 1 and directions[j] == -1:
+                    collision_time = ((angles[j] - angles[i]) % TAU) / (2 * TAU / 100)
+                    if first is None or collision_time < first[0]:
+                        first = (collision_time, i, j)
+            if first is None:
+                return np.inf, 0
+            collision_time, i, j = first
+            collision_angle = angles[i] + TAU / 100 * collision_time
+            clearance = min(
+                abs((angles[k] + directions[k] * TAU / 100 * collision_time - collision_angle + PI) % TAU - PI)
+                for k in range(len(angles))
+                if k not in (i, j)
+            )
+            return collision_time, clearance
 
         best_layout = None
+        random.seed(1)
         for _ in range(100000):
             candidate_angles = [random.uniform(0, 2 * PI) for _ in range(n)]
             candidate_turns = [random.randint(3, 6) for _ in range(n)]
-            error = abs(get_first_collision_time(candidate_angles, candidate_turns) - target_first_collision_time)
+            collision_time, clearance = get_first_collision_info(candidate_angles, candidate_turns)
+            clockwise_fraction = sum(
+                1 for turn_count in candidate_turns
+                if initial_facing * (1 if turn_count % 2 == 0 else -1) == -1
+            ) / n
+            fraction_error = max(clockwise_fraction_range[0] - clockwise_fraction, clockwise_fraction - clockwise_fraction_range[1], 0)
+            error = (
+                abs(collision_time - target_first_collision_time)
+                + 10 * max(first_collision_clearance - clearance, 0)
+                + 10 * fraction_error
+            )
             if best_layout is None or error < best_layout[0]:
                 best_layout = (error, candidate_angles, candidate_turns)
-            if error <= first_collision_tolerance:
+            if (
+                abs(collision_time - target_first_collision_time) <= first_collision_tolerance
+                and clearance >= first_collision_clearance
+                and fraction_error == 0
+            ):
                 break
         ant_starting_angles, half_turns = best_layout[1], best_layout[2]
         ants = Group(*[
@@ -121,31 +200,30 @@ class Ants(InteractiveScene):
 
         # Turn the ants randomly clockwise/counterclockwise
         spin_directions = [random.choice([-1, 1]) for ant in ants]
-        ant_length = Ant()[1].get_height()
-        head_reach = 0.35 * ant_length
-        heading_buff = 0.005
-        triangle_height = 0.056
-        triangle_opacity = ValueTracker(0)
-        heading_triangles = Group(*[
-            Triangle().set_fill(WHITE, 0).set_stroke(width=0).set_height(triangle_height)
+        arrow_length = 0.12
+        arrow_buff = -0.05
+        arrow_opacity = ValueTracker(0)
+        heading_arrows = VGroup(*[
+            Arrow(LEFT * arrow_length / 2, RIGHT * arrow_length / 2, buff=0, fill_color=WHITE, thickness=2).set_fill(opacity=0)
             for ant in ants
         ]).set_z_index(2)
+        arrow_offset = 0.5 * Ant()[1].get_width() + arrow_buff + 0.5 * heading_arrows[0].get_height()
 
-        def get_triangle_updater(ant):
-            def update_triangle(triangle):
+        def get_arrow_updater(ant):
+            def update_arrow(arrow):
                 image_points = ant[1].get_points()
                 head_direction = initial_facing * normalize(image_points[0] - image_points[1])
-                triangle_angle = angle_of_vector(head_direction)
-                triangle.rotate(triangle_angle - triangle.heading_angle)
-                triangle.heading_angle = triangle_angle
-                triangle.move_to(ant.get_center() + head_direction * (head_reach + heading_buff + 0.5 * triangle_height))
-                triangle.set_fill(opacity=triangle_opacity.get_value())
-            return update_triangle
+                arrow_angle = angle_of_vector(head_direction)
+                arrow.rotate(arrow_angle - arrow.heading_angle)
+                arrow.heading_angle = arrow_angle
+                arrow.move_to(ant.get_center() + normalize(ant.get_center()) * arrow_offset)
+                arrow.set_fill(opacity=arrow_opacity.get_value())
+            return update_arrow
 
-        for ant, triangle in zip(ants, heading_triangles):
-            triangle.heading_angle = PI / 2
-            triangle.add_updater(get_triangle_updater(ant))
-        self.add(heading_triangles)
+        for ant, arrow in zip(ants, heading_arrows):
+            arrow.heading_angle = 0
+            arrow.add_updater(get_arrow_updater(ant))
+        self.add(heading_arrows)
 
         def get_spin_animation(ant, total_angle, spin_center):
             spun = [0.0]
@@ -161,7 +239,7 @@ class Ants(InteractiveScene):
                 get_spin_animation(ant, direction * turns * PI, np.array([r * np.cos(angle), r * np.sin(angle), 0]))
                 for ant, turns, direction, angle in zip(ants, half_turns, spin_directions, ant_starting_angles)
             ]),
-            triangle_opacity.animate(time_span=(0, 0.5)).set_value(1),
+            arrow_opacity.animate(time_span=(0, 0.5)).set_value(1),
             run_time=4
         )
         self.wait(2)
@@ -177,11 +255,44 @@ class Ants(InteractiveScene):
         offset_ends = list(offset_starts)
         turn_start_times = [-turn_duration for ant in ants]
         current_headings = [angle + PI / 2 + offset for angle, offset in zip(ant_starting_angles, offset_starts)]
-        timer_label = Tex("t =", font_size=58)
-        timer = DecimalNumber(0, num_decimal_places=0, unit="s", font_size=58)
-        timer_group = VGroup(timer_label, timer).set_opacity(0)
+        timer_font_size = 58
+        timer = Stopwatch(font_size=timer_font_size)
+        if timer.get_width() > 0.6 * 2 * r:
+            timer_font_size *= 0.6 * 2 * r / timer.get_width()
+            timer = Stopwatch(font_size=timer_font_size)
+        timer.move_to(ORIGIN)
+        timer_group = timer.set_opacity(0)
         timer_opacity = ValueTracker(0)
-        timer_seconds = [0]
+        clack_sound = os.path.join(SOUND_EFFECTS_DIRECTORY, "clack.wav")
+        flash_duration = 0.5
+        active_flashes = []
+        shrink_start_time = 3
+        shrink_duration = 1
+        glow_shrink_factor = 2
+        core_dot_radius = 0.022
+        min_scale = 1e-3
+        core_dots = [
+            TrueDot(radius=core_dot_radius, color=PURE_RED if ant is red_ant else YELLOW).scale(min_scale)
+            for ant in ants
+        ]
+        image_scales = [1.0 for ant in ants]
+        glow_scales = [1.0 for ant in ants]
+        core_dot_scales = [min_scale for ant in ants]
+
+        def apply_shrink(ant_index, t):
+            ant = ants[ant_index]
+            shrink = smooth(clip((t - shrink_start_time) / shrink_duration, 0, 1))
+            image_scale = max(1 - shrink, min_scale)
+            glow_scale = 1 - (1 - 1 / glow_shrink_factor) * shrink
+            core_dot_scale = max(shrink, min_scale)
+            center = ant.get_center()
+            for image in [mob for mob in ant.submobjects if isinstance(mob, ImageMobject)]:
+                image.scale(image_scale / image_scales[ant_index], about_point=center)
+            ant.dot_group.scale(glow_scale / glow_scales[ant_index], about_point=center)
+            core_dots[ant_index].scale(core_dot_scale / core_dot_scales[ant_index], about_point=center)
+            image_scales[ant_index] = image_scale
+            glow_scales[ant_index] = glow_scale
+            core_dot_scales[ant_index] = core_dot_scale
 
         def get_offset(ant_index, t):
             progress = clip((t - turn_start_times[ant_index]) / turn_duration, 0, 1)
@@ -198,6 +309,20 @@ class Ants(InteractiveScene):
                 angle, direction = ghost_states[(k + shift) % n]
                 if direction != current_directions[ant_index]:
                     current_directions[ant_index] = direction
+                    if direction == -1:
+                        flash = Flash(
+                            r * np.array([np.cos(angle), np.sin(angle), 0]),
+                            color=WHITE,
+                            line_length=0.06,
+                            flash_radius=0.18,
+                            num_lines=10,
+                            line_stroke_width=2
+                        )
+                        flash.lines.set_z_index(3)
+                        flash.begin()
+                        self.add(flash.lines)
+                        self.add_sound(clack_sound)
+                        active_flashes.append((flash, t))
                     travel_offset = 0 if direction * initial_facing == 1 else PI
                     offset_starts[ant_index] = get_offset(ant_index, t)
                     offset_ends[ant_index] = offset_starts[ant_index] + (travel_offset - offset_starts[ant_index]) % TAU
@@ -207,12 +332,16 @@ class Ants(InteractiveScene):
                 current_headings[ant_index] = heading
                 ant = ant_group[ant_index]
                 ant.rotate(turn).move_to([r * np.cos(angle), r * np.sin(angle), 0])
-            seconds = int(np.floor(t + 1e-6))
-            if seconds != timer_seconds[0]:
-                timer.set_value(seconds)
-                timer_seconds[0] = seconds
-            timer.next_to(timer_label, RIGHT, buff=0.15, aligned_edge=DOWN)
-            timer_group.move_to(ORIGIN)
+                apply_shrink(ant_index, t)
+            for flash, flash_start in list(active_flashes):
+                progress = (t - flash_start) / flash_duration
+                if progress >= 1:
+                    flash.finish()
+                    self.remove(flash.lines)
+                    active_flashes.remove((flash, flash_start))
+                else:
+                    flash.interpolate(progress)
+            timer.set_value(t)
             timer_group.set_opacity(timer_opacity.get_value())
 
         def simulate(start_time, end_time, run_time, time_curve=lambda alpha: alpha, *extra_animations):
@@ -239,25 +368,52 @@ class Ants(InteractiveScene):
         collision_time = first_collision[0] if first_collision else 0
         collision_time = min(collision_time, march_duration)
 
+        for ant, core_dot in zip(ants, core_dots):
+            ant.add(core_dot.move_to(ant.get_center()))
         update_ants(ants, 0)
         ants.set_z_index(2)
         self.add(timer_group)
-        red_marker = Dot(red_ant.get_center(), radius=0.025, fill_color=PURE_RED).set_z_index(1)
-        self.add(red_marker)
+        red_start_point = r * np.array([np.cos(red_ant_angle), np.sin(red_ant_angle), 0])
+        red_start_outward = normalize(red_start_point)
+        red_start_arrow = Arrow(
+            red_start_point - 0.35 * red_start_outward,
+            red_start_point,
+            buff=0,
+            fill_color=PURE_RED,
+            thickness=3
+        ).set_fill(opacity=0).set_z_index(1)
+        red_arrow_max_opacity = 0.5
+        red_arrow_fade_time = 5
+        red_arrow_elapsed = [0.0]
+
+        def fade_in_red_arrow(arrow, dt):
+            red_arrow_elapsed[0] += dt
+            arrow.set_fill(opacity=red_arrow_max_opacity * clip(red_arrow_elapsed[0] / red_arrow_fade_time, 0, 1))
+
+        red_start_arrow.add_updater(fade_in_red_arrow)
         timer_opacity.set_value(1)
         timer_group.set_opacity(1)
-        self.play(FadeIn(red_marker), FadeIn(timer_group), run_time=0.5)
+        self.play(FadeIn(timer_group), run_time=0.5)
         self.wait(1.5)
-        if collision_time > 0:
-            simulate(0, collision_time, collision_time)
+        zoom_lead_time = min(2, collision_time) if first_collision else 0
+        pre_zoom_time = collision_time - zoom_lead_time
+        if pre_zoom_time > 0:
+            simulate(0, pre_zoom_time, pre_zoom_time)
 
         # Zoom in on the first collision
-        sim_time = collision_time
+        sim_time = pre_zoom_time
         if first_collision:
             collision_point = r * np.array([np.cos(first_collision[1]), np.sin(first_collision[1]), 0])
             frame = self.camera.frame
             frame.save_state()
-            self.play(frame.animate.set_height(1.2).move_to(collision_point), run_time=1)
+            if zoom_lead_time > 0:
+                simulate(
+                    sim_time, collision_time, zoom_lead_time, lambda alpha: alpha,
+                    frame.animate.set_height(1.2).move_to(collision_point)
+                )
+            else:
+                self.play(frame.animate.set_height(1.2).move_to(collision_point), run_time=1)
+            sim_time = collision_time
             hold_time = min(1, march_duration - sim_time)
             if hold_time > 0:
                 simulate(sim_time, sim_time + hold_time, hold_time)
@@ -269,23 +425,17 @@ class Ants(InteractiveScene):
             else:
                 self.play(frame.animate.restore(), run_time=2)
 
-        # Zoom in on the red dot
-        zoom_in_delay = min(6, march_duration - sim_time)
+        # Keep marching for a bit
+        zoom_in_delay = min(5, march_duration - sim_time)
         if zoom_in_delay > 0:
             simulate(sim_time, sim_time + zoom_in_delay, zoom_in_delay)
             sim_time += zoom_in_delay
-        zoom_in_time = min(1.5, march_duration - sim_time)
-        if zoom_in_time > 0:
-            simulate(
-                sim_time, sim_time + zoom_in_time, zoom_in_time, lambda alpha: alpha,
-                self.camera.frame.animate.scale(0.5, about_point=red_marker.get_center())
-            )
-            sim_time += zoom_in_time
 
         # Ask where the red ant ends up
+        self.add(red_start_arrow)
         ghost_ant = Ant(red=True).rotate(red_ant_angle + PI * (half_turns[0] % 2))
         ghost_ant.dot_group.set_color(PURE_RED)
-        ghost_ant.move_to(red_marker.get_center()).set_opacity(0).set_z_index(100)
+        ghost_ant.move_to(red_start_point).set_opacity(0).set_z_index(100)
         ghost_max_opacity = 0.5
         flash_period = 3
         self.add(ghost_ant)
@@ -303,7 +453,7 @@ class Ants(InteractiveScene):
             sim_time += flash_time
         self.remove(ghost_ant)
 
-        # Zoom back out for the rest of the march
+        # Let the rest of the march play out
         final_zoom_out_time = min(3, march_duration - sim_time)
         if final_zoom_out_time > 0:
             simulate(
