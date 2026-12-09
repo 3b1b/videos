@@ -1399,6 +1399,70 @@ class QuadrantExplorerPart2(TurboScene):
         self.play(FadeIn(quadrants[3]))
         self.wait(2)
 
+        # Size the whole board as N, then shrink it to the lower-right subproblem
+        if False:
+            # Box in the whole grid as size N, shifting the camera up briefly to fit the brace
+            box = SurroundingRectangle(
+                self.grid.tiles,
+                fill_opacity=0,
+                stroke_width=4,
+                stroke_color=YELLOW,
+                buff=0
+            ).match_z(self.grid.tiles)
+            brace = Brace(box, UP, buff=0)
+            label = brace.get_tex("N", font_size=56).shift(UP * 0.06).set_stroke(width=5, color=BLACK, behind=True)
+            self.camera.frame.save_state()
+            self.play(
+                FadeOut(quadrants[3]),
+                FadeIn(box),
+                AnimationGroup(GrowFromEdge(brace, DOWN), Write(label), lag_ratio=0.1),
+                self.camera.frame.animate.scale(1.12, about_point=self.grid.get_bottom())
+            )
+            self.wait(1)
+
+            # Shrink the box down to the lower-right subproblem, labeled at most N/2
+            quadrant_box = SurroundingRectangle(
+                Group(
+                    self.grid.get_tile(original_monster_pos[0] + 1, original_monster_pos[1]),
+                    self.grid.get_tile(n - 2, n - 1)
+                ),
+                fill_opacity=0,
+                stroke_width=4,
+                stroke_color=YELLOW,
+                buff=0
+            ).match_z(self.grid.tiles)
+            new_brace = Brace(quadrant_box, UP, buff=0)
+            new_label = new_brace.get_tex(R"\le \frac{N}{2}", font_size=42).set_stroke(width=5, color=BLACK, behind=True)
+            self.play(
+                ReplacementTransform(box, quadrant_box),
+                ReplacementTransform(brace, new_brace),
+                TransformMatchingShapes(label, new_label, run_time=1),
+                self.camera.frame.animate.restore()
+            )
+            self.wait(2)
+
+            # Hide a monster in every column of the subproblem but one near the end
+            blocking_rows = [23, 27, 25, 30, 20, 28, 29, 22, 21, 24, 26]
+            for i, row in enumerate(blocking_rows):
+                monster_pos = (original_monster_pos[0] + 1 + i, row)
+                new_monster = Monster(self.grid, *monster_pos).set_z_index(200)
+                self.grid.monsters.add(new_monster)
+                self.grid.monster_positions.append(monster_pos)
+                self.grid.get_tile(*monster_pos).set_has_monster(True)
+                self.add(new_monster)
+
+            # Brute force the subproblem
+            def brute_force():
+                for col in range(original_monster_pos[0] + 1, n - 1):
+                    if turbo.try_col(col):
+                        return
+                    turbo.move_to_col(original_monster_pos[0])
+                    turbo.move_to_row(original_monster_pos[1] - 1)
+                    turbo.move(RIGHT)
+                    turbo.move(DOWN)
+            turbo.move_speed = 10
+            brute_force()
+
         # Move the initial monster above the halfway point
         for i in range(7):
             hardcoded_monsters = [(original_monster_pos[0], original_monster_pos[1] - i)]
@@ -1743,6 +1807,28 @@ class QuadrantExplorerPart3(TurboScene):
             else:
                 if not turbo.move_to_col(hardcoded_monsters[0][0] - 1):
                     break
+
+        # Reveal the diagonal wall of monsters blocking off the lower section, then fade it away
+        if False:
+            # Show the lower section being blocked off
+            self.play(
+                AnimationGroup(*[
+                    monster.animate_set_time(monster.BOB_END)
+                    for monster in self.grid.monsters[2:]
+                ], lag_ratio=0.3),
+                run_time=2
+            )
+            self.wait(1)
+
+            # Focus back on the upper quadrants
+            self.play(
+                AnimationGroup(*[
+                    FadeOut(monster)
+                    for monster in self.grid.monsters[2:][::-1]
+                ]),
+                run_time=2
+            )
+            self.wait(1)
 
         # Turbo finds the monster in the upper-right instead, and uses it to get to the bottom
         turbo.move_speed = 4
