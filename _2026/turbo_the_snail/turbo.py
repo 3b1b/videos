@@ -97,6 +97,7 @@ class Turbo(Sprite):
         self.grid = grid
         self.current_position = [0, 0]
         self.previous_position = (0, 0)
+        self.start_position = (0, 0)
         super().__init__(
             os.path.join(SPRITES_DIRECTORY, "MTurbv3-Turbo.gif"),
             height=grid.get_tile(0, 0).get_height() * 0.8,
@@ -127,7 +128,7 @@ class Turbo(Sprite):
         return self.animate(**kwargs).match_x(target_tile).match_y(target_tile)
 
     def move_to_start(self, **kwargs):
-        target_tile = self.grid.get_tile(0, 0)
+        target_tile = self.grid.get_tile(*self.start_position)
         start_center = self.get_center()
         end_center = target_tile.get_center()
         move_vector = end_center - start_center
@@ -136,7 +137,7 @@ class Turbo(Sprite):
 
         self.time_tracker.set_value(self.RIGHT_START)
         return self.move_to_position(
-            0, 0,
+            *self.start_position,
             path_arc=PI * 0.8,
             path_arc_axis=arc_axis,
             **kwargs
@@ -412,6 +413,10 @@ def get_monster_staircase_inverted(n):
 
 def get_partial_monster_staircase(min_x, max_x, min_y, max_y):
     return [(min_x + i, min_y + i) for i in range(min(max_x - min_x + 1, max_y - min_y + 1))]
+
+
+def get_partial_monster_staircase_inverted(min_x, max_x, min_y, max_y):
+    return [(max_x - i, min_y + i) for i in range(min(max_x - min_x + 1, max_y - min_y + 1))]
 
 
 class TurboScene(InteractiveScene):
@@ -1401,7 +1406,7 @@ class QuadrantExplorerPart2(TurboScene):
 
         # Size the whole board as N, then shrink it to the lower-right subproblem
         if False:
-            # Box in the whole grid as size N, shifting the camera up briefly to fit the brace
+            # Box in the whole grid as size N rows, with the brace on the left, shifting the camera over briefly to fit it
             box = SurroundingRectangle(
                 self.grid.tiles,
                 fill_opacity=0,
@@ -1409,14 +1414,14 @@ class QuadrantExplorerPart2(TurboScene):
                 stroke_color=YELLOW,
                 buff=0
             ).match_z(self.grid.tiles)
-            brace = Brace(box, UP, buff=0)
-            label = brace.get_tex("N", font_size=56).shift(UP * 0.06).set_stroke(width=5, color=BLACK, behind=True)
+            brace = Brace(box, LEFT, buff=0).set_z_index(1000)
+            label = brace.get_tex("N", font_size=56).shift(LEFT * 0.06).set_stroke(width=5, color=BLACK, behind=True).set_z_index(1000)
             self.camera.frame.save_state()
             self.play(
                 FadeOut(quadrants[3]),
                 FadeIn(box),
-                AnimationGroup(GrowFromEdge(brace, DOWN), Write(label), lag_ratio=0.1),
-                self.camera.frame.animate.scale(1.12, about_point=self.grid.get_bottom())
+                AnimationGroup(GrowFromEdge(brace, RIGHT), Write(label), lag_ratio=0.1),
+                self.camera.frame.animate.scale(1.12, about_point=self.grid.get_right())
             )
             self.wait(1)
 
@@ -1431,8 +1436,8 @@ class QuadrantExplorerPart2(TurboScene):
                 stroke_color=YELLOW,
                 buff=0
             ).match_z(self.grid.tiles)
-            new_brace = Brace(quadrant_box, UP, buff=0)
-            new_label = new_brace.get_tex(R"\le \frac{N}{2}", font_size=42).set_stroke(width=5, color=BLACK, behind=True)
+            new_brace = Brace(quadrant_box, LEFT, buff=0).set_z_index(1000)
+            new_label = new_brace.get_tex(R"\le \frac{N}{2}", font_size=42).set_stroke(width=5, color=BLACK, behind=True).set_z_index(1000)
             self.play(
                 ReplacementTransform(box, quadrant_box),
                 ReplacementTransform(brace, new_brace),
@@ -1785,7 +1790,7 @@ class QuadrantExplorerPart3(TurboScene):
 
         # Show the case where no monster is found in the upper left at all
         self.reset_grid(
-            monster_positions=[hardcoded_monsters[0]] + [(25, hardcoded_monsters[0][1] - 1)] + get_partial_monster_staircase(
+            monster_positions=[hardcoded_monsters[0]] + [(25, hardcoded_monsters[0][1] - 1)] + get_partial_monster_staircase_inverted(
                 0, hardcoded_monsters[0][0] - 1, hardcoded_monsters[0][1] + 1, n - 2
             )
         )
@@ -1926,13 +1931,11 @@ class BinarySearchIntroduction(TurboScene):
             stroke_color=YELLOW,
             buff=0
         ).match_z(self.grid.tiles)
-        brace = Brace(box, UP, buff=0)
-        label = brace.get_tex("N").set_stroke(width=5, color=BLACK, behind=True)
-        self.camera.frame.save_state()
+        brace = Brace(box, LEFT, buff=0).set_z_index(1000)
+        label = brace.get_tex("N").set_stroke(width=5, color=BLACK, behind=True).set_z_index(1000)
         self.play(
             FadeIn(box),
-            AnimationGroup(GrowFromEdge(brace, DOWN), Write(label), lag_ratio=0.1),
-            self.camera.frame.animate.scale(1.15, about_point=self.grid.get_bottom())
+            AnimationGroup(GrowFromEdge(brace, RIGHT), Write(label), lag_ratio=0.1)
         )
 
         # Shrink the highlight down to the bottom-right quadrant, sized N/2
@@ -1947,13 +1950,12 @@ class BinarySearchIntroduction(TurboScene):
             stroke_color=YELLOW,
             buff=0
         ).match_z(self.grid.tiles)
-        new_brace = Brace(quadrant_box, UP, buff=0)
-        new_label = new_brace.get_tex(R"\approx \frac{N}{2}", font_size=35).set_stroke(width=5, color=BLACK, behind=True)
+        new_brace = Brace(quadrant_box, LEFT, buff=0).set_z_index(1000)
+        new_label = new_brace.get_tex(R"\approx \frac{N}{2}", font_size=35).set_stroke(width=5, color=BLACK, behind=True).set_z_index(1000)
         self.play(
             ReplacementTransform(box, quadrant_box),
             ReplacementTransform(brace, new_brace),
-            TransformMatchingShapes(label, new_label, run_time=1),
-            self.camera.frame.animate.restore()
+            TransformMatchingShapes(label, new_label, run_time=1)
         )
         self.wait(2)
 
@@ -2030,19 +2032,19 @@ class BinarySearchIntroduction(TurboScene):
         turbo.move_speed = 2
         turbo.try_col(sub_mid_col)
         split_quadrants = get_sub_quadrants(monster3_pos)
-        split_braces = VGroup(*[Brace(rect, UP, buff=0) for rect in split_quadrants])
+        split_braces = VGroup(*[Brace(rect, LEFT, buff=0) for rect in split_quadrants]).set_z_index(1000)
         split_labels = VGroup(*[
             brace.get_tex(R"\approx \frac{N}{4}", font_size=35).set_stroke(width=5, color=BLACK, behind=True)
             for brace in split_braces
-        ]).set_z_index(100)
+        ]).set_z_index(1000)
         label_copies = [new_label.copy() for _ in range(3)]
         sub_quadrants = get_sub_quadrants(monster3_pos)
         self.play(
             FadeOut(quadrant_box),
-            ReplacementTransform(new_brace.set_z_index(100), split_braces[0]),
-            *[TransformFromCopy(new_brace.set_z_index(100), split_braces[i]) for i in range(1, 4)],
-            ReplacementTransform(new_label.set_z_index(100), split_labels[0]),
-            *[ReplacementTransform(label_copies[i - 1].set_z_index(100), split_labels[i]) for i in range(1, 4)],
+            ReplacementTransform(new_brace.set_z_index(1000), split_braces[0]),
+            *[TransformFromCopy(new_brace.set_z_index(1000), split_braces[i]) for i in range(1, 4)],
+            ReplacementTransform(new_label.set_z_index(1000), split_labels[0]),
+            *[ReplacementTransform(label_copies[i - 1].set_z_index(1000), split_labels[i]) for i in range(1, 4)],
             FadeIn(sub_quadrants)
         )
         self.wait(2)
@@ -2594,3 +2596,749 @@ class BinarySearchExample5(BinarySearchExample):
             (52, 48), (53, 49), (19, 50), (33, 51), (4, 52), (36, 53), (35, 54), (20, 55),
             (58, 56), (22, 57), (50, 58), (7, 59), (16, 60), (41, 61), (38, 62),
         ], *args, **kwargs)
+
+
+class TexInteger(Integer):
+    _digit_cache = {}
+    _digit_drop = None
+
+    @classmethod
+    def get_digit_drop(cls):
+        # How far each digit's outline dips below the baseline (round digits overshoot), at the default font size
+        if cls._digit_drop is None:
+            glyphs = Tex("0123456789")
+            if len(glyphs) == 10:
+                baseline = glyphs[1].get_bottom()[1]
+                cls._digit_drop = {str(k): baseline - glyphs[k].get_bottom()[1] for k in range(10)}
+            else:
+                cls._digit_drop = {str(k): 0.0 for k in range(10)}
+        return cls._digit_drop
+
+    def char_to_mob(self, char):
+        # Use Tex digits instead of Text, so the number matches the Tex labels around it
+        if char not in TexInteger._digit_cache:
+            TexInteger._digit_cache[char] = Tex(char)
+        return TexInteger._digit_cache[char]
+
+    def set_submobjects_from_number(self, number):
+        super().set_submobjects_from_number(number)
+        scale = self.get_font_size() / 48
+        drop = self.get_digit_drop()
+        for char, digit in zip(self.num_string, self.submobjects):
+            digit.shift(DOWN * drop.get(char, 0) * scale)
+
+    def get_baseline(self):
+        # The shared baseline of the digits, which doesn't wobble with which digits happen to be showing
+        scale = self.get_font_size() / 48
+        return self.submobjects[0].get_bottom()[1] + self.get_digit_drop().get(self.num_string[0], 0) * scale
+
+    def set_value(self, number):
+        left_x = self.get_left()[0]
+        baseline = self.get_baseline()
+        super().set_value(number)
+        self.shift(np.array([left_x - self.get_left()[0], baseline - self.get_baseline(), 0]))
+        for digit in self.get_family():
+            digit.set_z_index(self.z_index)
+        return self
+
+
+class BinarySearchAnalysis(TurboScene):
+    def __init__(self, *args, **kwargs):
+        # The 2024-row board is far too big to build as real tiles, so skip TurboScene's grid
+        InteractiveScene.__init__(self, *args, **kwargs)
+        self.grid = None
+        self.turbo = None
+
+    def get_levels(self, n):
+        # Worst case: the monster sits just below the halfway row of the middle column, with a blocker up and to its left
+        levels = []
+        rows, c0, r0 = n, 0, 0
+        while rows > 2:
+            col = c0 + (rows - 2) // 2
+            row = r0 + rows // 2
+            levels.append({"rows": rows, "c0": c0, "r0": r0, "monster": (col, row), "blocker": (col - 1, row - 1)})
+            rows, c0, r0 = rows - rows // 2, col + 1, row
+        levels.append({"rows": rows, "c0": c0, "r0": r0, "monster": None, "blocker": None})
+        return levels
+
+    def tile_center(self, col, row):
+        # World position of a tile on the full-size board
+        return np.array([
+            -(self.total_rows - 1) * self.tile_size / 2 + (col + 0.5) * self.tile_size,
+            self.total_rows * self.tile_size / 2 - (row + 0.5) * self.tile_size,
+            0
+        ])
+
+    def level_rect(self, level):
+        # Yellow box around the bottom-right subproblem at the given level
+        lvl = self.levels[level]
+        top_left = self.tile_center(lvl["c0"], lvl["r0"]) + self.tile_size / 2 * np.array([-1, 1, 0])
+        return Rectangle(
+            width=self.corner[0] - top_left[0],
+            height=top_left[1] - self.corner[1],
+            fill_opacity=0,
+            stroke_width=4,
+            stroke_color=YELLOW
+        ).move_to((top_left + self.corner) / 2).set_z_index(50)
+
+    def level_brace(self, level, tex, font_size):
+        # Build the left brace and label at screen scale, then shrink them onto the subproblem
+        rows = self.levels[level]["rows"]
+        unit_rect = Rectangle(
+            width=self.board_height * (rows - 1) / rows,
+            height=self.board_height
+        ).move_to(self.corner, aligned_edge=DR)
+        brace = Brace(unit_rect, LEFT, buff=0)
+        label = brace.get_tex(tex, font_size=font_size).set_stroke(width=5, color=BLACK, behind=True)
+        Group(brace, label).scale(rows / self.total_rows, about_point=self.corner)
+        Group(brace, label).shift(LEFT * self.schematic_scale * rows * self.tile_size)
+        if level >= 1:
+            label.shift(LEFT * 0.15 * rows / self.total_rows)
+        if rows < self.camera_min_rows:
+            label.scale(self.camera_min_rows / rows, about_point=brace.get_tip())
+        brace.set_z_index(400)
+        label.set_z_index(400)
+        return brace, label
+
+    def pair_extent(self, level, size=None):
+        # Ends of the monster and blocker pair at the given level, measured along their shared diagonal
+        if size is None:
+            size = self.get_sprite_size(level)
+        monster_pos = self.get_entry(level, "monster")["pos"]
+        offset = max(self.tile_size, 0.9 * size)
+        blocker_pos = monster_pos + np.array([-offset, offset, 0])
+        unit = np.array([1, -1, 0]) / np.sqrt(2)
+        reach = size * np.sqrt(2) / 2
+        return blocker_pos - unit * reach, monster_pos + unit * reach
+
+    def diagonal_brace(self, start, end, gap, scaled=True):
+        # Brace running from start to end on its bottom-left side, built flat and then rotated by the same angle for every brace, either scaled down from a template (so tiny ones keep their shape) or at natural thickness
+        start, end = np.array(start, dtype=float), np.array(end, dtype=float)
+        vect = end - start
+        length = np.linalg.norm(vect)
+        unit = vect / length
+        normal = np.array([unit[1], -unit[0], 0])
+        if scaled:
+            brace = Brace(Line(LEFT, RIGHT), DOWN, buff=0)
+            brace.scale(length / 2, about_point=ORIGIN)
+            brace.shift(DOWN * gap)
+        else:
+            brace = Brace(Line(LEFT * length / 2, RIGHT * length / 2), DOWN, buff=gap)
+        brace.rotate(np.arctan2(unit[1], unit[0]), about_point=ORIGIN)
+        brace.shift((start + end) / 2)
+        return brace, normal
+
+    def make_underlay(self, tiles):
+        # Black panel behind a patch, placed deeper than any flipping tile swings and enlarged to cover the same footprint on screen
+        frame = self.camera.frame
+        focal = frame.get_focal_distance()
+        depth = 1.5 * self.tile_size
+        center = frame.get_center().copy()
+        center[2] = 0
+        panel = Rectangle(
+            width=tiles.get_width(), height=tiles.get_height(), fill_color=BLACK, fill_opacity=1, stroke_width=0
+        ).move_to(tiles)
+        panel.scale((focal + depth) / focal, about_point=center)
+        panel.shift(IN * depth)
+        return panel.set_z_index(-1).deactivate_depth_test()
+
+    def make_window(self, name, c_lo, c_hi, r_lo, r_hi):
+        # Paint a block of real tiles into one textured quad, which is far cheaper than thousands of Tiles
+        from PIL import Image
+        import tempfile
+        import hashlib
+        chunk = 64
+        textures = [
+            Image.open(os.path.join(SPRITES_DIRECTORY, file)).convert("RGBA")
+            for file in ("MTilv3-1.png", "MTilv3-3.png", "MTilv2-5.png")
+        ]
+        pixels = max(int(min(textures[0].width, 32)), 1)
+        resample = Image.NEAREST if pixels >= textures[0].width else Image.BOX
+        light, dark, finish = [np.array(tex.resize((pixels, pixels), resample)) for tex in textures]
+        left = -(self.total_rows - 1) * self.tile_size / 2
+        top = self.total_rows * self.tile_size / 2
+        paths = {}
+        quads = []
+        for r0 in range(r_lo // chunk * chunk, r_hi + 1, chunk):
+            r1 = min(r0 + chunk - 1, self.total_rows - 1)
+            for c0 in range(c_lo // chunk * chunk, c_hi + 1, chunk):
+                c1 = min(c0 + chunk - 1, self.total_rows - 2)
+                cols = c1 - c0 + 1
+                rows = r1 - r0 + 1
+                has_finish = r1 == self.total_rows - 1
+                key = ((c0 + r0) % 2, cols, rows, has_finish)
+                if key not in paths:
+                    col_idx, row_idx = np.meshgrid(np.arange(c0, c1 + 1), np.arange(r0, r1 + 1))
+                    parity = ((col_idx + row_idx) % 2).astype(bool)
+                    image = np.where(parity[:, :, None, None, None], light[None, None], dark[None, None])
+                    image = image.transpose(0, 2, 1, 3, 4).reshape(rows * pixels, cols * pixels, 4)
+                    if has_finish:
+                        image[-pixels:, :, :] = np.tile(finish, (1, cols, 1))
+                    image = image.astype(np.uint8)
+                    digest = hashlib.md5(image.tobytes()).hexdigest()[:12]
+                    paths[key] = os.path.join(tempfile.gettempdir(), F"turbo_window_{cols}x{rows}_{digest}.png")
+                    Image.fromarray(image).save(paths[key])
+
+                quad = TexturedSurface(Square3D(side_length=1), paths[key], texture_filter="nearest")
+                quad.set_shading(0, 0, 0)
+                quad.set_width(cols * self.tile_size, stretch=True)
+                quad.set_height(rows * self.tile_size, stretch=True)
+                quad.move_to(np.array([
+                    left + (c0 + cols / 2) * self.tile_size,
+                    top - (r0 + rows / 2) * self.tile_size,
+                    0
+                ]))
+                quad.deactivate_depth_test()
+                quad.set_opacity(0)
+                quad.set_z_index(-2)
+                quads.append(quad)
+        return quads
+
+    def make_monster(self, level, kind, state, opacity=1):
+        # Schematic monster (or blocker) whose size is managed by refresh_view
+        monster = Monster(self.dummy_grid, 0, 0)
+        monster.set_time(state)
+        monster.set_z_index(200)
+        monster.set_opacity(opacity)
+        col, row = self.levels[level][kind]
+        entry = {"sprite": monster, "level": level, "kind": kind, "pos": self.tile_center(col, row), "frozen": False}
+        self.sprites.append(entry)
+        return monster
+
+    def get_entry(self, level, kind):
+        return next(e for e in self.sprites if e["level"] == level and e["kind"] == kind)
+
+    def get_real_amount(self):
+        # 0 while the view is zoomed out past real_board_max_rows, ramping to 1 once it has halved
+        frame_height = self.camera.frame.get_height()
+        rows_in_view = frame_height / (self.tile_size * FRAME_HEIGHT / self.board_height)
+        return smooth(float(np.clip(np.log2(self.real_board_max_rows / rows_in_view), 0, 1)))
+
+    def get_sprite_amount(self):
+        # 0 with the whole board in view, rising steadily to 1 by the time the first monster's zoom lands
+        frame_height = self.camera.frame.get_height()
+        rows_in_view = frame_height * self.board_height / (self.tile_size * FRAME_HEIGHT)
+        start_rows = self.total_rows
+        end_rows = 32 * self.board_height / FRAME_HEIGHT
+        return float(np.clip(np.log2(start_rows / rows_in_view) / np.log2(start_rows / end_rows), 0, 1))
+
+    def get_patch_blend(self, start_rows, end_rows):
+        # 0 while more than start_rows are in view, easing to 1 as the camera closes in on end_rows
+        frame_height = self.camera.frame.get_height()
+        rows_in_view = frame_height * self.board_height / (self.tile_size * FRAME_HEIGHT)
+        return smooth(float(np.clip(np.log2(start_rows / rows_in_view) / np.log2(start_rows / end_rows), 0, 1)))
+
+    def move_schematic_turbo(self, level, run_time, rate=smooth):
+        # Glide the schematic turbo to the upper-left of the given subproblem, walking in place as he goes
+        entry = self.get_entry(-1, "turbo")
+        lvl = self.levels[level]
+        start = entry["pos"].copy()
+        end = self.tile_center(lvl["c0"], lvl["r0"])
+
+        def update(mob, alpha):
+            entry["pos"] = interpolate(start, end, rate(alpha))
+            if alpha >= 1:
+                entry["sprite"].time_tracker.set_value(Turbo.RIGHT_START)
+            else:
+                phase = (alpha * run_time / Turbo.ANIMATION_DURATION) % 1
+                entry["sprite"].time_tracker.set_value(Turbo.RIGHT_START + phase * Turbo.LAST_FRAME_OFFSET)
+        return UpdateFromAlphaFunc(Mobject(), update, run_time=run_time, rate_func=linear)
+
+    def get_sprite_size(self, level):
+        # Blow monsters up when the board is a schematic, shrinking in step with the zoom down to true tile size
+        proper = 0.8 * self.tile_size
+        schematic = self.schematic_scale * self.levels[level]["rows"] * self.tile_size
+        on_screen = self.schematic_scale * self.camera.frame.get_height() * self.board_height / FRAME_HEIGHT
+        if self.final_sizes:
+            schematic = self.final_base_size * self.final_size_ratio ** level
+            on_screen = self.final_base_size * self.camera.frame.get_height() / self.final_height
+        return max(proper, min(schematic, on_screen))
+
+    def refresh_view(self):
+        # Re-size everything for the current zoom, cross-fading the schematic into the real board
+        real = self.get_real_amount()
+        sprite_amount = self.get_sprite_amount()
+        if self.window_opacity is None or abs(real - self.window_opacity) > 1e-4:
+            for window in self.windows:
+                window.set_opacity(real)
+            self.window_opacity = real
+        frame_height = self.camera.frame.get_height()
+        for k, lines in enumerate(self.grid_levels):
+            spacing = 2 ** k * self.tile_size / frame_height
+            alpha = smooth(float(np.clip(np.log2(spacing / self.grid_fade_start) / self.grid_fade_octaves, 0, 1)))
+            if abs(alpha - self.grid_alphas[k]) > 1e-3:
+                lines.set_stroke(opacity=alpha * self.grid_line_opacity)
+                self.grid_alphas[k] = alpha
+        for hook in self.view_hooks:
+            hook()
+        for entry in self.sprites:
+            if entry.get("opacity_fn") is not None:
+                if entry["kind"] == "turbo":
+                    entry["sprite"].opacity_tracker.set_value(entry["opacity_fn"]())
+                else:
+                    entry["sprite"].set_opacity(entry["opacity_fn"]())
+            if entry["frozen"]:
+                continue
+            if entry["kind"] == "turbo":
+                proper = 0.8 * self.tile_size
+                schematic = max(proper, self.schematic_scale * frame_height * self.board_height / FRAME_HEIGHT)
+                size = (1 - sprite_amount) * schematic + sprite_amount * proper
+                center = entry["pos"] + 0.5 * max(size - self.tile_size, 0) * np.array([1, -1, 0])
+            else:
+                size = self.get_sprite_size(entry["level"])
+                center = entry["pos"].copy()
+                if entry["kind"] == "blocker":
+                    offset = max(self.tile_size, 0.9 * size)
+                    monster_pos = self.get_entry(entry["level"], "monster")["pos"]
+                    center = monster_pos + np.array([-offset, offset, 0])
+                if entry.get("drop_fn") is not None:
+                    center = center + entry["drop_fn"]()
+            entry["sprite"].set_height(size)
+            entry["sprite"].move_to(center)
+
+    def make_grid_levels(self):
+        # Split the tile boundaries into levels, where level k holds the lines at multiples of 2^k tiles that no coarser level already draws
+        n = self.total_rows
+        s = self.tile_size
+        left, top = -(n - 1) * s / 2, n * s / 2
+        max_level = 10
+        levels = []
+        for k in range(max_level + 1):
+            step = 2 ** k
+            col_ids = [i for i in range(n) if i % step == 0 and (k == max_level or i % (2 * step) != 0)]
+            row_ids = [j for j in range(n + 1) if j % step == 0 and (k == max_level or j % (2 * step) != 0)]
+            starts = np.array([(left + s * i, top, 0) for i in col_ids] + [(left, top - s * j, 0) for j in row_ids])
+            ends = np.array([(left + s * i, -top, 0) for i in col_ids] + [(-left, top - s * j, 0) for j in row_ids])
+            mids = (starts + ends) / 2
+            num_lines = len(starts)
+            points = np.empty((3 + 4 * (num_lines - 1), 3))
+            points[0:3] = [starts[0], mids[0], ends[0]]
+            base = 3 + 4 * np.arange(num_lines - 1)
+            points[base] = ends[:-1]
+            points[base + 1] = starts[1:]
+            points[base + 2] = mids[1:]
+            points[base + 3] = ends[1:]
+            lines = VMobject()
+            lines.set_points(points)
+            width = max(self.grid_line_width + self.grid_width_step * (k - max_level / 2), 0.2)
+            lines.set_fill(opacity=0).set_stroke(BLACK, width, opacity=0)
+            levels.append(lines.set_z_index(-3))
+        return levels
+
+    def zoom_to(self, anchor, frame_height, end_center=None, **kwargs):
+        # Zoom the camera exponentially about a fixed point (or about whichever point lands it on end_center)
+        frame = self.camera.frame
+        start_height = frame.get_height()
+        start_center = frame.get_center().copy()
+        anchor = np.array(anchor, dtype=float)
+        if end_center is not None:
+            ratio = frame_height / start_height
+            anchor = (np.array(end_center, dtype=float) - start_center * ratio) / (1 - ratio)
+
+        def update(f, alpha):
+            height = start_height * (frame_height / start_height) ** smooth(alpha)
+            f.set_height(height)
+            f.move_to(anchor + (start_center - anchor) * (height / start_height))
+        kwargs.setdefault("rate_func", linear)
+        return UpdateFromAlphaFunc(self.camera.frame, update, **kwargs)
+
+    def zoom_rate(self, frame_height):
+        # Rate function that follows the camera's height, so anything animated alongside the zoom stays locked to it
+        start = self.camera.frame.get_height()
+        if abs(frame_height - start) < 1e-9:
+            return smooth
+
+        def rate(t):
+            height = start * (frame_height / start) ** smooth(t)
+            return (start - height) / (start - frame_height)
+        return rate
+
+    def make_patch(self, n, monster_positions, local_tile, world_tile):
+        # A real, interactive TurboGrid shrunk down to sit exactly on top of the full board
+        patch = TurboGrid(n, monster_positions)
+        patch.scale(self.tile_size)
+        offset = self.tile_center(*world_tile) - patch.get_tile(*local_tile).get_center()
+        return patch.shift(offset)
+
+    def construct(self):
+        # Setup
+        self.total_rows = n = 2024
+        self.real_board_max_rows = 250
+        self.window_pixel_budget = 16_000_000
+        self.board_height = FRAME_HEIGHT * 0.9
+        self.tile_size = s = self.board_height / n
+        self.schematic_scale = 0.03
+        self.camera_min_rows = camera_min_rows = 16
+        self.corner = np.array([(n - 1) * s / 2, -self.board_height / 2, 0])
+        self.levels = self.get_levels(n)
+        self.sprites = []
+        self.windows = []
+        self.window_opacity = None
+        self.final_sizes = False
+        self.final_height = 4.30
+        self.final_base_size = 0.12
+        self.final_size_ratio = 0.75
+        self.dummy_grid = TurboGrid(2)
+        self.base_center = self.camera.frame.get_center().copy()
+        self.camera.frame.save_state()
+        m0_col, m0_row = self.levels[0]["monster"]
+        m0_center = self.tile_center(m0_col, m0_row)
+
+        view_rows = self.real_board_max_rows / 0.9
+        view_cols = view_rows * FRAME_WIDTH / FRAME_HEIGHT
+        zoom_fraction = (view_rows - 32) / (n / 0.9 - 32)
+        shift_cols = abs(self.base_center[0] - m0_center[0]) / s * zoom_fraction
+        shift_rows = abs(self.base_center[1] - m0_center[1]) / s * zoom_fraction
+        half_cols = int(np.ceil(1.1 * (view_cols / 2 + shift_cols))) + 2
+        half_rows = int(np.ceil(1.1 * (view_rows / 2 + shift_rows))) + 2
+        self.windows.extend(self.make_window(
+            "first_monster",
+            max(0, m0_col - half_cols), min(n - 2, m0_col + half_cols),
+            max(0, m0_row - half_rows), min(n - 1, m0_row + half_rows)
+        ))
+        rel = self.base_center - self.corner
+        fade_scale = self.real_board_max_rows / n
+        left_tiles = (FRAME_WIDTH / 2 - rel[0]) * fade_scale / s
+        top_tiles = (FRAME_HEIGHT / 2 + rel[1]) * fade_scale / s
+        self.windows.extend(self.make_window(
+            "bottom_right",
+            max(0, n - 2 - int(np.ceil(1.1 * left_tiles)) - 2), n - 2,
+            max(0, n - 1 - int(np.ceil(1.1 * top_tiles)) - 2), n - 1
+        ))
+
+        board = Rectangle(
+            width=(n - 1) * s, height=n * s, fill_color="#1A7D1F", fill_opacity=1, stroke_color=WHITE, stroke_width=2
+        ).set_z_index(-4)
+        self.grid_line_width = 0.8
+        self.grid_width_step = 0.1
+        self.grid_line_opacity = 0.6
+        self.grid_fade_start = 1 / 1000
+        self.grid_fade_octaves = 4
+        self.grid_levels = self.make_grid_levels()
+        self.grid_alphas = [-1.0] * len(self.grid_levels)
+        monsters = [self.make_monster(i, "monster", Monster.BOB_END) for i in range(len(self.levels) - 1)]
+        blockers = [self.make_monster(i, "blocker", Monster.BOB_END, opacity=0) for i in range(len(self.levels) - 1)]
+        schematic_turbo = Turbo(self.dummy_grid).set_z_index(250)
+        self.sprites.append({"sprite": schematic_turbo, "level": -1, "kind": "turbo", "pos": self.tile_center(0, 0), "frozen": False})
+        self.view_hooks = []
+        view_controller = Mobject()
+        view_controller.add_updater(lambda m: self.refresh_view())
+        self.add(*self.windows, view_controller)
+        self.refresh_view()
+
+        self.add(board, *self.grid_levels, schematic_turbo)
+        self.wait(1)
+
+        # Add the first monster
+        m0_entry = self.get_entry(0, "monster")
+        m0_entry["frozen"] = True
+        self.play(FadeIn(monsters[0], shift=DOWN * 0.5), run_time=1)
+        m0_entry["frozen"] = False
+        self.wait(0.5)
+
+        # Highlight the whole board as size N
+        box0 = self.level_rect(0)
+        brace0, label0 = self.level_brace(0, "N", 64)
+        self.play(FadeIn(box0), AnimationGroup(GrowFromEdge(brace0, RIGHT), Write(label0), lag_ratio=0.1))
+
+        # Copy the highlight down to the bottom-right subproblem, sized N/2, keeping the original
+        box1 = self.level_rect(1)
+        brace1, label1 = self.level_brace(1, R"\approx \frac{N}{2}", 56)
+        self.play(
+            TransformFromCopy(box0, box1, run_time=1.5),
+            TransformFromCopy(brace0, brace1, run_time=1.5),
+            TransformMatchingShapes(label0.copy(), label1, run_time=1.5),
+            self.move_schematic_turbo(1, 1.5)
+        )
+        self.wait(3)
+
+        # Swap the N and N/2 for actual row counts, then drop the original N highlight
+        num0 = self.level_brace(0, str(self.levels[0]["rows"]), 64)[1]
+        num1 = self.level_brace(1, str(self.levels[1]["rows"]), 56)[1]
+        self.play(FadeOut(label0), FadeOut(label1), FadeIn(num0), FadeIn(num1))
+        self.wait(2)
+
+        # Subdivide down the diagonal, zooming into each new subproblem, adding its monster, and counting as we go
+        last = self.levels[-1]
+        final_patch = self.make_patch(2, [], (0, 0), (last["c0"], last["r0"]))
+        final_patch.turbo.opacity_tracker.set_value(0)
+        final_alpha = [0.0]
+        final_turbo_hook = lambda: final_patch.turbo.opacity_tracker.set_value(final_alpha[0])
+        base_rows = camera_min_rows * self.board_height / FRAME_HEIGHT
+        final_out_blend = lambda: self.get_patch_blend(2 * base_rows, base_rows)
+        final_out_hook = lambda: final_patch.turbo.opacity_tracker.set_value(final_out_blend())
+        turbo_entry = self.get_entry(-1, "turbo")
+        box, brace, label = box1, brace1, num1
+        for level in range(1, len(self.levels)):
+            is_last = level == len(self.levels) - 1
+            target_height = FRAME_HEIGHT * max(self.levels[level]["rows"], camera_min_rows) / n
+            zoom_factor = self.camera.frame.get_height() / target_height
+            zooming = zoom_factor > 1 + 1e-6
+            run_time = 1.5 + 0.5 * np.log2(zoom_factor) if zooming else 1.5
+            rate = self.zoom_rate(target_height)
+            drop = [0.0]
+            drop_anims = []
+            if not is_last:
+                entry = self.get_entry(level, "monster")
+                entry["sprite"].set_opacity(0)
+                entry["opacity_fn"] = lambda: drop[0]
+                entry["drop_fn"] = lambda e=entry: UP * 4 * self.get_sprite_size(e["level"]) * (1 - drop[0])
+                self.add(entry["sprite"])
+                drop_anims.append(UpdateFromAlphaFunc(Mobject(), lambda m, a: drop.__setitem__(0, smooth(a)), run_time=run_time, rate_func=linear))
+            if level == 1:
+                self.play(FadeOut(Group(box0, brace0, num0)), self.zoom_to(self.corner, target_height, run_time=run_time), *drop_anims)
+            else:
+                new_box = self.level_rect(level)
+                new_brace, new_label = self.level_brace(level, str(self.levels[level]["rows"]), 56)
+                anims = [
+                    ReplacementTransform(box, new_box, run_time=1, rate_func=rate),
+                    ReplacementTransform(brace, new_brace, run_time=1, rate_func=rate),
+                    ReplacementTransform(label, new_label, run_time=1, rate_func=rate),
+                    self.move_schematic_turbo(level, run_time, rate)
+                ]
+                if zooming:
+                    anims.append(self.zoom_to(self.corner, target_height, run_time=run_time))
+                if is_last:
+                    turbo_entry["opacity_fn"] = lambda: 1 - final_alpha[0]
+                    self.view_hooks.append(final_turbo_hook)
+                    anims.append(UpdateFromAlphaFunc(Mobject(), lambda m, a: final_alpha.__setitem__(0, smooth(a)), run_time=run_time, rate_func=linear))
+                    anims.append(FadeIn(final_patch, rate_func=lambda t: final_alpha[0], run_time=run_time))
+                self.play(*anims, *drop_anims)
+                box, brace, label = new_box, new_brace, new_label
+                if is_last:
+                    final_alpha[0] = 1.0
+                    self.view_hooks.remove(final_turbo_hook)
+                    final_patch.turbo.opacity_tracker.set_value(1)
+                    final_patch.turbo.set_opacity(1)
+                    final_underlay = self.make_underlay(final_patch.tiles)
+                    self.add(final_underlay)
+                    turbo_entry["opacity_fn"] = None
+                    turbo_entry["sprite"].opacity_tracker.set_value(0)
+            if not is_last:
+                entry["opacity_fn"] = None
+                entry["drop_fn"] = None
+                entry["sprite"].set_opacity(1)
+        self.wait(1)
+
+        # Turbo solves the final two-row board on his very first attempt
+        self.grid = final_patch
+        self.turbo = final_patch.turbo
+        turbo = TurboController(self)
+        turbo.move_speed = 1
+        self.wait(1)
+        turbo.try_col(0)
+        self.wait(2)
+
+        # Zoom all the way out to the full board, fading the base case away as we go
+        self.remove(final_underlay)
+        zoom_out_time = 8
+        self.view_hooks.append(final_out_hook)
+        self.play(
+            FadeOut(Group(box, brace, label), run_time=2),
+            FadeOut(final_patch, rate_func=lambda t: 1 - final_out_blend(), run_time=zoom_out_time),
+            self.zoom_to(self.corner, FRAME_HEIGHT, end_center=self.base_center, run_time=zoom_out_time)
+        )
+        self.view_hooks.remove(final_out_hook)
+        self.camera.frame.restore()
+        self.refresh_view()
+
+        # Zoom in on the first monster, with the schematic cross-fading into the real board
+        patch_n = 48
+        local_monster = (patch_n // 2 - 1, patch_n // 2)
+        patch = self.make_patch(
+            patch_n,
+            [local_monster, (local_monster[0] - 1, local_monster[1] - 1)],
+            local_monster,
+            (m0_col, m0_row)
+        )
+        patch.turbo.opacity_tracker.set_value(0)
+        first_zoom_height = 16 * s
+        start_position = (local_monster[0], local_monster[1] - int(np.ceil(first_zoom_height / s / 2)) - 1)
+        patch.turbo.start_position = start_position
+        patch.turbo.current_position = list(start_position)
+        patch.turbo.match_x(patch.get_tile(*start_position)).match_y(patch.get_tile(*start_position))
+        first_zoom_time = 8
+        patch_start_rows = 0.9 * (patch_n - 1 - 4) * FRAME_HEIGHT / FRAME_WIDTH
+        patch_end_rows = first_zoom_height * self.board_height / (s * FRAME_HEIGHT)
+        first_blend = lambda: self.get_patch_blend(patch_start_rows, patch_end_rows)
+        first_turbo_hook = lambda: patch.turbo.opacity_tracker.set_value(first_blend())
+        patch.get_monster(*local_monster).set_opacity(0)
+        patch.remove(patch.turbo)
+        self.play(
+            FadeIn(patch, rate_func=lambda t: first_blend(), run_time=first_zoom_time),
+            self.zoom_to(m0_center, first_zoom_height, end_center=m0_center, run_time=first_zoom_time)
+        )
+        patch.add(patch.turbo)
+        patch.turbo.opacity_tracker.set_value(1)
+        patch.turbo.set_opacity(1)
+        m0_entry["opacity_fn"] = None
+        m0_entry["sprite"].set_opacity(0)
+        patch.get_monster(*local_monster).set_opacity(1).set_time(Monster.BOB_END)
+        patch_underlay = self.make_underlay(patch.tiles)
+        self.add(patch_underlay)
+        self.grid = patch
+        self.turbo = patch.turbo
+        self.wait(1)
+
+        # Turbo tries the middle column and finds the first monster
+        turbo = TurboController(self)
+        turbo.move_speed = 10
+        turbo.try_col(local_monster[0])
+        self.wait(1)
+
+        # Turbo tries to get around to the left, and finds the blocker
+        turbo.move_to_col(local_monster[0])
+        turbo.move_to_row(local_monster[1] - 1)
+        turbo.move_speed = 2
+        turbo.move(LEFT)
+        self.wait(1)
+
+        # Turbo reaches the free lane to the right instead
+        turbo.move_speed = 10
+        turbo.move_to_col(local_monster[0])
+        turbo.move_to_row(local_monster[1] - 1)
+        turbo.move(RIGHT)
+        turbo.move(DOWN)
+        self.wait(1)
+
+        # Zoom out to the whole board, adding blocking monsters to the upper-left of each remaining monster
+        self.remove(patch_underlay)
+        b0_entry = self.get_entry(0, "blocker")
+        self.final_sizes = True
+        for entry in (m0_entry, b0_entry):
+            entry["sprite"].set_opacity(0)
+            entry["opacity_fn"] = lambda: 1 - first_blend()
+        self.add(b0_entry["sprite"])
+        self.view_hooks.append(first_turbo_hook)
+        zoom_out_time = 4
+        remaining = [self.get_entry(i, "blocker") for i in range(1, len(blockers))]
+        drop_time = 1
+        lag = 0.1
+        drop_duration = drop_time / (1 + lag * (len(remaining) - 1))
+        drop_alpha = [0.0] * len(remaining)
+        for k, entry in enumerate(remaining):
+            entry["sprite"].set_opacity(0)
+            entry["opacity_fn"] = (lambda k: lambda: drop_alpha[k])(k)
+            entry["drop_fn"] = (lambda e, k: lambda: UP * 4 * self.get_sprite_size(e["level"]) * (1 - drop_alpha[k]))(entry, k)
+            self.add(entry["sprite"])
+        pair_braces = []
+        pair_labels = []
+        final_sizes = []
+        for level in range(len(blockers)):
+            final_size = max(0.8 * self.tile_size, self.final_base_size * self.final_size_ratio ** level)
+            pair_start, pair_end = self.pair_extent(level, final_size)
+            brace, normal = self.diagonal_brace(pair_start, pair_end, gap=0.85 * final_size)
+            font_size = 36 * self.final_size_ratio ** level
+            label = Tex("2", font_size=font_size).set_backstroke(BLACK, 5 * font_size / 36)
+            label.next_to(brace.get_tip(), normal, buff=0.1 * np.linalg.norm(pair_end - pair_start))
+            brace.set_z_index(400)
+            label.set_z_index(400)
+            pair_braces.append(brace)
+            pair_labels.append(label)
+            final_sizes.append(final_size)
+        brace_targets = [brace.copy() for brace in pair_braces]
+        label_targets = [label.copy() for label in pair_labels]
+        target_mids = [(self.pair_extent(level, final_sizes[level])[0] + self.pair_extent(level, final_sizes[level])[1]) / 2 for level in range(len(blockers))]
+        for brace, label in zip(pair_braces, pair_labels):
+            brace.set_opacity(0)
+            label.set_opacity(0)
+            self.add(brace, label)
+
+        def update_drops_and_braces(mob, alpha):
+            elapsed = alpha * zoom_out_time - (zoom_out_time - drop_time)
+            for k in range(len(remaining)):
+                drop_alpha[k] = smooth(float(np.clip((elapsed - k * lag * drop_duration) / drop_duration, 0, 1)))
+            for level in range(len(blockers)):
+                start = max(level - 1, 0) * lag * drop_duration
+                grow = smooth(float(np.clip((elapsed - start) / drop_duration, 0, 1)))
+                size = self.get_sprite_size(level)
+                offset = max(self.tile_size, 0.9 * size)
+                monster_pos = self.get_entry(level, "monster")["pos"]
+                mid = monster_pos + np.array([-offset / 2, offset / 2, 0])
+                for mob, target in ((pair_braces[level], brace_targets[level]), (pair_labels[level], label_targets[level])):
+                    mob.become(target)
+                    mob.scale(max(grow, 1e-4), about_point=target.get_center())
+                    mob.scale(size / final_sizes[level], about_point=target_mids[level])
+                    mob.shift(mid - target_mids[level])
+                    mob.set_opacity(grow)
+
+        big_start = self.pair_extent(0, final_sizes[0])[0]
+        big_end = self.pair_extent(len(blockers) - 1, final_sizes[-1])[1]
+        big_normal = np.array([big_end[1] - big_start[1], big_start[0] - big_end[0], 0])
+        big_normal = big_normal / np.linalg.norm(big_normal)
+        reach = max(np.dot(np.concatenate([m.get_all_points() for m in (*pair_braces, *pair_labels)]) - big_start, big_normal))
+        big_brace, normal = self.diagonal_brace(big_start, big_end, gap=reach + 0.03, scaled=False)
+        big_brace.set_z_index(400)
+        big_size = 44
+        brace_ten = Tex("10", font_size=big_size).set_backstroke(BLACK, 5).set_z_index(400)
+        brace_ten.next_to(big_brace.get_tip(), normal, buff=0.15)
+
+        self.play(
+            FadeOut(patch, rate_func=lambda t: 1 - first_blend(), run_time=zoom_out_time),
+            self.zoom_to(m0_center, 4.30, end_center=(0.27, -1.88, 0.00), run_time=zoom_out_time),
+            UpdateFromAlphaFunc(Mobject(), update_drops_and_braces, run_time=zoom_out_time, rate_func=linear),
+            GrowFromCenter(big_brace, time_span=(zoom_out_time - drop_time, zoom_out_time)),
+            Write(brace_ten, time_span=(zoom_out_time - drop_time, zoom_out_time))
+        )
+        self.view_hooks.remove(first_turbo_hook)
+        for entry in (m0_entry, b0_entry, *remaining):
+            entry["opacity_fn"] = None
+            entry["drop_fn"] = None
+            entry["sprite"].set_opacity(1)
+        self.refresh_view()
+
+        self.wait(2)
+
+        # Write out the total lives as 2 times 10 equals 20 at the bottom as the camera shifts up to make room, with the 2 formed from copies of the small 2s and the 10 from the brace's label
+        equation_size = 36
+        total_label = Tex(R"\text{Total lives}", font_size=equation_size)
+        lives_equals = Tex("=", font_size=equation_size)
+        two = Tex("2", font_size=equation_size)
+        dot = Tex(R"\cdot", font_size=equation_size)
+        equation_ten = Tex("10", font_size=equation_size)
+        equals_twenty = Tex("= 20", font_size=equation_size)
+        equation = Group(total_label, lives_equals, two, dot, equation_ten, equals_twenty).arrange(RIGHT, buff=0.15)
+        total_label.shift(UP * (two.get_bottom()[1] - total_label[0].get_bottom()[1]))
+        frame = self.camera.frame
+        end_bottom = frame.get_center()[1] - 0.3 - frame.get_height() * 1.1 / 2
+        equation.move_to([0, end_bottom + 0.3 + equation.get_height() / 2, 0])
+        for mob in (total_label, lives_equals, two, dot, equation_ten, equals_twenty):
+            mob.set_backstroke(BLACK, 5).set_z_index(400)
+        self.play(
+            frame.animate(run_time=1.2).set_x(0).scale(1.1).shift(DOWN * 0.3),
+            Write(total_label, time_span=(0.3, 1.5)),
+            Write(lives_equals, time_span=(0.3, 1.5)),
+            TransformFromCopy(Group(*pair_labels), two, time_span=(0.3, 1.5)),
+            TransformFromCopy(brace_ten, equation_ten, time_span=(0.3, 1.5)),
+            AnimationGroup(FadeIn(dot), FadeIn(equals_twenty), lag_ratio=0.3, time_span=(0.3, 1.5))
+        )
+        self.wait(2)
+
+        # Turn both 10s into approximately log_2 N, fading out the first equals sign, the dot and the equals 20 as the centered total lives slides over to the approximately 2 log_2 N
+        final_total = total_label.copy()
+        final_two = Tex("2", font_size=equation_size)
+        equation_log = Tex(R"\log_2 N", font_size=equation_size)
+        approx = Tex(R"\approx", font_size=equation_size)
+        final_equation = Group(final_total, approx, final_two, equation_log).arrange(RIGHT, buff=0.15)
+        final_equation.move_to(equation)
+        equation_log.shift(UP * (final_two.get_bottom()[1] - equation_log[-1].get_bottom()[1]))
+        final_total.shift(UP * (final_two.get_bottom()[1] - final_total[0].get_bottom()[1]))
+        approx.match_y(final_two)
+        final_equation.shift(UP * (two.get_bottom()[1] - final_two.get_bottom()[1]))
+        brace_log = Tex(R"\approx \log_2 N", font_size=big_size)
+        brace_log.next_to(big_brace.get_tip(), normal, buff=0.15)
+        for mob in (final_two, equation_log, approx, brace_log):
+            mob.set_backstroke(BLACK, 5).set_z_index(400)
+        self.play(
+            total_label.animate.move_to(final_total),
+            two.animate.move_to(final_two),
+            FadeOut(lives_equals),
+            FadeOut(dot),
+            FadeOut(equals_twenty),
+            FadeOut(equation_ten),
+            FadeIn(approx),
+            FadeIn(equation_log),
+            FadeOut(brace_ten),
+            FadeIn(brace_log)
+        )
+        self.wait(3)
