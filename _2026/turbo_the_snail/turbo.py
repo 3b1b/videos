@@ -359,9 +359,9 @@ class TurboController:
     def row(self):
         return self.position[1]
 
-    def move(self, direction):
+    def move(self, direction, hit_animations=None):
         target = self.scene.turbo.get_neighbor(direction)
-        if not self.scene.move_turbo(direction, 0.5 / self.move_speed, reveal_free_alleys=self.reveal_free_alleys):
+        if not self.scene.move_turbo(direction, 0.5 / self.move_speed, reveal_free_alleys=self.reveal_free_alleys, hit_animations=hit_animations):
             self.last_monster_pos = target
             return False
         return True
@@ -427,16 +427,18 @@ class TurboScene(InteractiveScene):
         self.grid.set_height(FRAME_HEIGHT * 0.9)
         self.turbo = self.grid.turbo
 
-    def move_turbo(self, direction, *args, reveal_free_alleys=True, **kwargs):
+    def move_turbo(self, direction, *args, reveal_free_alleys=True, hit_animations=None, **kwargs):
         self.play(self.turbo.move(direction, *args, **kwargs))
         position = tuple(self.turbo.current_position)
         if not self.grid.is_monster(*position):
             return True
         monster = self.grid.get_monster(*position)
+        extra_animations = hit_animations() if callable(hit_animations) else list(hit_animations or [])
         self.play(
             AnimationGroup(
                 self.turbo.bounce_and_die(),
-                self.grid.reveal_monster(*position, reveal_free_alleys=reveal_free_alleys)
+                self.grid.reveal_monster(*position, reveal_free_alleys=reveal_free_alleys),
+                *extra_animations
             )
         )
         monster.set_time(monster.X_START)
@@ -2598,6 +2600,541 @@ class BinarySearchExample5(BinarySearchExample):
         ], *args, **kwargs)
 
 
+class BinarySearchExample6(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # A full diagonal wall from the upper-left to the bottom-right with a single hole in column 46
+        n = perfect_quadrant_explorer_num_rows(6)
+        hole = 46
+        wall = [(row - 1 if row <= hole else row, row) for row in range(1, n - 1)]
+        super().__init__(wall, [], *args, **kwargs)
+        self.final_hole = hole
+        self.start_hole = 31
+        self.hole_spots = [14, 56]
+
+    def construct(self):
+        # Build the wall one monster at a time, starting with the hole in the middle column
+        self.add(self.grid, self.turbo)
+        monsters = self.grid.monsters
+        for row, monster in enumerate(monsters, start=1):
+            col = row - 1 if row <= self.start_hole else row
+            monster.match_x(self.grid.get_tile(col, row))
+        self.play(
+            AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in monsters], lag_ratio=0.1),
+            run_time=1.5
+        )
+
+        # Highlight the free column
+        self.lane = SurroundingRectangle(
+            self.grid.get_col(self.start_hole),
+            fill_opacity=0.5,
+            fill_color=YELLOW,
+            stroke_width=0,
+            buff=0
+        ).match_z(self.grid.tiles).set_z_index(1)
+        self.play(FadeIn(self.lane))
+        self.wait(1)
+
+        # Step the hole over to a series of random spots one column at a time, with the wall and the highlight snapping to match
+        hole = self.start_hole
+        for spot in self.hole_spots:
+            self.move_hole(hole, spot)
+            hole = spot
+
+        # Settle on the final position of the hole
+        self.move_hole(hole, self.final_hole)
+
+        # Fade the monsters to faint, since turbo doesn't know they're there, keeping the free column highlighted
+        self.play(AnimationGroup(*[monster.animate.set_opacity(0.7) for monster in monsters[::-1]]))
+
+        super().construct()
+
+    def move_hole(self, old_hole, new_hole, step_time=0.06):
+        # Step the hole across one column at a time with no in-between motion, each monster it passes hopping into its new cell as the highlight snaps over its column
+        count = abs(new_hole - old_hole)
+        direction = 1 if new_hole > old_hole else -1
+
+        def update(lane, alpha):
+            hole = old_hole + direction * min(int(alpha * count) + 1, count)
+            for row in range(min(old_hole, new_hole) + 1, max(old_hole, new_hole) + 1):
+                col = row - 1 if row <= hole else row
+                self.grid.monsters[row - 1].match_x(self.grid.get_tile(col, row))
+            lane.match_x(self.grid.get_col(hole))
+        self.play(UpdateFromAlphaFunc(self.lane, update, run_time=count * step_time, rate_func=linear))
+
+
+class BetterBinarySearch(BinarySearchExample):
+    def __init__(self, *args, **kwargs):
+        # Lower-half chain down the right: the left pass is blocked at the top, two outside passes succeed, then the next outside pass is blocked
+        super().__init__([
+            (31, 34), (30, 33), (47, 50), (55, 57), (59, 60), (60, 59),
+        ], [
+            (52, 1), (9, 2), (22, 3), (48, 4), (2, 5), (27, 6), (18, 7), (40, 8),
+            (58, 9), (19, 10), (36, 11), (50, 12), (25, 13), (29, 14), (37, 15), (20, 16),
+            (28, 17), (33, 18), (45, 19), (62, 20), (17, 21), (32, 22), (56, 23), (6, 24),
+            (41, 25), (3, 26), (57, 27), (4, 28), (1, 29), (10, 30), (13, 31), (23, 32),
+            (51, 35), (38, 36), (43, 37), (49, 38), (54, 39), (46, 40), (21, 41), (44, 42),
+            (16, 43), (7, 44), (11, 45), (0, 46), (12, 47), (15, 48), (14, 49), (26, 51),
+            (42, 52), (35, 53), (53, 54), (61, 55), (24, 56), (39, 58), (34, 61), (5, 62),
+        ], *args, **kwargs)
+
+    def reach_bottom(self, turbo, n):
+        # The whole board has no parent, so it has no outside; just start on the left
+        self.solve(turbo, n, 0, n - 2, 0, n - 1, [], None)
+
+    def solve(self, turbo, n, c_lo, c_hi, r_top, r_bot, path, side=None):
+        # Same as before, except we remember which side of its parent this subproblem is on
+        if r_top == r_bot:
+            return None, path
+
+        self.show_subproblem(c_lo, c_hi, r_top, r_bot)
+        c_mid = c_lo + (c_hi - c_lo) // 2
+        turbo.move_to_col(c_mid)
+        if turbo.move_to_row(r_bot):
+            return None, path + [("col", c_mid), ("row", r_bot)]
+
+        c, r = [int(x) for x in turbo.last_monster_pos]
+        r_last = min(r_bot, n - 2)
+        if r - 1 - r_top < r_last - r:
+            return self.solve_upper(turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r)
+        return self.solve_lower(turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r, side)
+
+    def solve_lower(self, turbo, n, c_lo, c_hi, r_top, r_bot, path, c, r, side=None):
+        # Go right up to the monster, and try to pass it on the outside: left for a left subproblem, right for a right one
+        above = path + [("col", c), ("row", r - 1)]
+        self.retrace(turbo, above)
+        outside = RIGHT if side == "right" else LEFT
+
+        # If this pass is blocked, it reveals a free route: along the blocker's row to the parent's middle column, then straight down to the bottom
+        step = 1 if side == "left" else -1
+        c_parent = c_hi + 1 if side == "left" else c_lo - 1
+        free_route = None
+        if side is not None:
+            cells = [(col, r - 1) for col in range(c, c_parent + step, step)]
+            cells += [(c_parent, row) for row in range(r, r_bot + 1)]
+            free_route = self.highlight_path(cells)
+
+        # Fade the route in as soon as turbo hits the blocker
+        if turbo.move(outside, hit_animations=None if free_route is None else lambda: [FadeIn(free_route)]):
+            turbo.move(DOWN)
+            if side == "right":
+                sub_lo, sub_hi, sub_side = c + 1, c_hi, "right"
+            else:
+                sub_lo, sub_hi, sub_side = c_lo, c - 1, "left"
+            _, sub_path = self.solve(turbo, n, sub_lo, sub_hi, r, r_bot, above + [("move", outside), ("move", DOWN)], sub_side)
+            return (c, r), sub_path
+
+        # Blocked on the outside, which guarantees a way around on the inside
+        self.retrace(turbo, above)
+        if side is None:
+            turbo.move(RIGHT)
+            turbo.move(DOWN)
+            _, sub_path = self.solve(turbo, n, c + 1, c_hi, r, r_bot, above + [("move", RIGHT), ("move", DOWN)], "right")
+            return (c, r), sub_path
+
+        # Follow the revealed route
+        turbo.move_to_col(c_parent)
+        turbo.move_to_row(r_bot)
+        return (c, r), above + [("col", c_parent), ("row", r_bot)]
+
+    def highlight_path(self, cells):
+        # Split the path into straight runs, so no cell is covered twice, and highlight each one
+        runs = [[cells[0]]]
+        for cell in cells[1:]:
+            run = runs[-1]
+            if len(run) > 1 and (cell[0] - run[-1][0], cell[1] - run[-1][1]) != (run[-1][0] - run[-2][0], run[-1][1] - run[-2][1]):
+                runs.append([cell])
+            else:
+                run.append(cell)
+        return VGroup(*[
+            SurroundingRectangle(
+                Group(*[self.grid.get_tile(*cell) for cell in run]),
+                fill_opacity=0.5,
+                fill_color=YELLOW,
+                stroke_width=0,
+                buff=0
+            ).match_z(self.grid.tiles)
+            for run in runs
+        ])
+
+
+class BetterBinarySearchExploit(BetterBinarySearch):
+    def __init__(self, *args, **kwargs):
+        # The left pass is blocked at the top, then the outside (right) pass of the very first subproblem is blocked too, revealing a free route right away
+        BinarySearchExample.__init__(self, [
+            (31, 34), (30, 33), (47, 50), (48, 49),
+        ], [
+            (43, 1), (21, 2), (8, 3), (33, 4), (16, 5), (53, 6), (58, 7), (19, 8),
+            (55, 9), (57, 10), (49, 11), (12, 12), (24, 13), (7, 14), (6, 15), (29, 16),
+            (5, 17), (37, 18), (50, 19), (25, 20), (36, 21), (40, 22), (44, 23), (51, 24),
+            (20, 25), (3, 26), (22, 27), (60, 28), (17, 29), (62, 30), (1, 31), (28, 32),
+            (59, 35), (41, 36), (2, 37), (38, 38), (14, 39), (9, 40), (4, 41), (27, 42),
+            (39, 43), (23, 44), (45, 45), (0, 46), (15, 47), (35, 48), (52, 51), (11, 52),
+            (34, 53), (56, 54), (54, 55), (13, 56), (32, 57), (18, 58), (42, 59), (61, 60),
+            (46, 61), (26, 62),
+        ], *args, **kwargs)
+
+
+class LifeCountImprovement(InteractiveScene):
+    def construct(self):
+        # Show the naive binary search count, and the improved one
+        naive_count = Tex(R"2 \log_2 N", font_size=55)
+        arrow = Arrow(ORIGIN, RIGHT)
+        improved_count = Tex(R"\log_2 N", font_size=55)
+        VGroup(naive_count, arrow, improved_count).arrange().to_corner(UL, buff=0.7)
+        self.play(
+            AnimationGroup(
+                FadeIn(naive_count, shift=RIGHT * 0.2),
+                GrowArrow(arrow),
+                FadeIn(improved_count, shift=RIGHT * 0.3),
+                lag_ratio=0.1
+            )
+        )
+
+
+class InformationIdea(InteractiveScene):
+    def construct(self):
+        # Connect the log_2 N expression with the idea of information
+        log_expression = Tex(R"\log_2 N", font_size=80)
+        self.add(log_expression)
+        self.wait(1)
+        connection = Tex(R"\log_2 N \to \text{Information?}", font_size=70)
+        self.play(
+            AnimationGroup(
+                TransformMatchingShapes(log_expression, connection[R"\log_2 N"], run_time=1.2),
+                FadeIn(connection[R"\to \text{Information?}"], shift=LEFT * 1.5, time_span=(0.2, 1.2))
+            )
+        )
+
+
+class InformationProofIdea(BetterBinarySearch, BinarySearchExample6):
+    def __init__(self, *args, **kwargs):
+        # The same diagonal wall as BinarySearchExample6, on a board half as big, with the hole starting in the middle column
+        n = perfect_quadrant_explorer_num_rows(5)
+        hole = 9
+        wall = [(row - 1 if row <= hole else row, row) for row in range(1, n - 1)]
+        TurboScene.__init__(self, n, wall, *args, **kwargs)
+        self.final_hole = hole
+        self.start_hole = 19
+        self.hole_spots = [2, 29]
+
+    def construct(self):
+        # Build the wall one monster at a time, starting with the hole in the middle column
+        self.add(self.grid, self.turbo)
+        monsters = self.grid.monsters
+        for row, monster in enumerate(monsters, start=1):
+            col = row - 1 if row <= self.start_hole else row
+            monster.match_x(self.grid.get_tile(col, row))
+        self.play(
+            AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in monsters], lag_ratio=0.1),
+            run_time=1.5
+        )
+
+        # Highlight the free column
+        self.lane = SurroundingRectangle(
+            self.grid.get_col(self.start_hole),
+            fill_opacity=0.5,
+            fill_color=YELLOW,
+            stroke_width=0,
+            buff=0
+        ).match_z(self.grid.tiles).set_z_index(1)
+        self.play(FadeIn(self.lane))
+
+        # Number the columns above the board, starting out invisible, with the free column's number highlighted
+        self.make_column_labels()
+        self.add(self.column_labels)
+        self.set_active_label(self.start_hole)
+
+        # Step the hole over to a series of random spots one column at a time, fading the numbers in as it starts to move
+        hole = self.start_hole
+        for i, spot in enumerate(self.hole_spots):
+            self.move_hole(hole, spot, fade_in_labels=(i == 0))
+            hole = spot
+
+        # Settle on the final position of the hole
+        self.move_hole(hole, self.final_hole)
+
+        # Fade the monsters to faint, since turbo doesn't know they're there, keeping the free column highlighted
+        self.play(AnimationGroup(*[monster.animate.set_opacity(0.7) for monster in monsters[::-1]]))
+
+        BinarySearchExample.construct(self)
+
+    def make_column_labels(self):
+        # A row of numbers 1, 2, 3, then dots, then N - 1, sized so that even a two digit number fits within its column, with N - 1 shrunk to fit over the last column
+        grid = self.grid
+        num_cols = grid.n - 1
+        last = num_cols - 1
+        tile_width = grid.get_tile(1, 1).get_width()
+        unit = 0.75 * tile_width / Tex("00").get_width()
+        top = grid.tiles.get_top()[1]
+        y = top + 0.5 * tile_width
+
+        self.label_base = {}
+        self.label_alt = {}
+        self.column_labels = VGroup()
+
+        for col in range(num_cols):
+            x = grid.get_tile(col, 0).get_center()[0]
+            if col < 3:
+                label = Tex(str(col + 1)).scale(unit).move_to([x, y, 0])
+            elif col == last:
+                label = Tex("N - 1").set_width(1.02 * tile_width).move_to([x, y, 0])
+            else:
+                label = Tex(R"\cdot").scale(unit).set_stroke(width=3).move_to([x, y, 0])
+                number = Tex(str(col + 1)).scale(unit).set_color(YELLOW).move_to([x, y, 0])
+                self.label_alt[col] = number
+                self.column_labels.add(number)
+            self.label_base[col] = label
+            self.column_labels.add(label)
+
+        self.label_alpha = 0.0
+        self.active_label = None
+        self.refresh_labels()
+
+    def refresh_label(self, col):
+        # A label shows white, unless it's the active one, which shows yellow (swapping the dot for the actual number)
+        if col not in self.label_base:
+            return
+        active = col == self.active_label
+        if col in self.label_alt:
+            self.label_base[col].set_opacity(0 if active else self.label_alpha)
+            self.label_alt[col].set_opacity(self.label_alpha if active else 0)
+        else:
+            self.label_base[col].set_color(YELLOW if active else WHITE).set_opacity(self.label_alpha)
+
+    def refresh_labels(self):
+        for col in self.label_base:
+            self.refresh_label(col)
+
+    def set_active_label(self, col):
+        if col == self.active_label:
+            return
+        old = self.active_label
+        self.active_label = col
+        if old is not None:
+            self.refresh_label(old)
+        self.refresh_label(col)
+
+    def set_label_alpha(self, alpha):
+        self.label_alpha = alpha
+        self.refresh_labels()
+
+    def move_hole(self, old_hole, new_hole, step_time=0.06, fade_in_labels=False):
+        # Step the hole across one column at a time, with the highlighted number following it
+        count = abs(new_hole - old_hole)
+        direction = 1 if new_hole > old_hole else -1
+
+        def update(lane, alpha):
+            hole = old_hole + direction * min(int(alpha * count) + 1, count)
+            for row in range(min(old_hole, new_hole) + 1, max(old_hole, new_hole) + 1):
+                col = row - 1 if row <= hole else row
+                self.grid.monsters[row - 1].match_x(self.grid.get_tile(col, row))
+            lane.match_x(self.grid.get_col(hole))
+            if fade_in_labels:
+                self.set_label_alpha(smooth(alpha))
+            self.set_active_label(hole)
+        self.play(UpdateFromAlphaFunc(self.lane, update, run_time=count * step_time, rate_func=linear))
+
+
+class InductionProofIdea(InteractiveScene):
+    def construct(self):
+        # Lay out the first board to use nearly the whole frame, leaving room above for the lives and below for the brace, with every board using the same tile size and sitting at the same relative spot in the frame
+        num_boards = 8
+        self.step_time = 1.2
+        board_top = 2.5
+        board_bottom = -3.05
+        self.tile_size = (board_top - board_bottom) / 3
+        self.board_fraction = (board_top - board_bottom) / FRAME_HEIGHT
+        self.top_fraction = (FRAME_HEIGHT / 2 - board_top) / FRAME_HEIGHT
+        self.corner = np.array([-self.tile_size, board_top, 0])
+        self.dummy_grid = TurboGrid(2)
+        self.size_state = {"rows": 3.0, "cols": 2.0}
+        self.life_value = 1.0
+        self.lives = []
+        self.size_labels = []
+
+        # The braces are stretched every frame, so that they keep the same on-screen thickness as the camera zooms out
+        self.left_template = Brace(Line(DOWN, UP), LEFT, buff=0).center()
+        self.bottom_template = Brace(Line(LEFT, RIGHT), DOWN, buff=0).center()
+        self.left_thickness = self.left_template.get_width()
+        self.bottom_thickness = self.bottom_template.get_height()
+        self.left_brace = self.left_template.copy().set_z_index(300)
+        self.bottom_brace = self.bottom_template.copy().set_z_index(300)
+        self.lives_label = Tex(R"\text{Lives:}").set_z_index(300)
+        self.add(self.left_brace, self.bottom_brace, self.lives_label)
+        view_controller = Mobject()
+        view_controller.add_updater(lambda m: self.refresh_view())
+        self.add(view_controller)
+
+        # Start with the 3x2 board and a single life
+        n = 3
+        tiles = self.make_board(n)
+        self.add(*tiles.values())
+        self.add_life(visible=True)
+        self.left_label = self.make_size_label(str(n), "left", visible=True)
+        self.bottom_label = self.make_size_label(str(n - 1), "bottom", visible=True)
+        height, center = self.get_camera_target(n)
+        self.camera.frame.reorient(0, 0, 0, center, height)
+        self.refresh_view()
+        self.wait(1)
+
+        # Double the rows between the first and last, with the finish line sliding down and extending to the right as the camera zooms out, the braces grow and the next life slides in, then, halfway through, the rest of the new squares fade in from the corner outwards
+        for _ in range(num_boards - 1):
+            old_n = n
+            n = 2 * (n - 2) + 2
+            new_tiles = self.make_board(n)
+            updated = {}
+            fresh = []
+            for (col, row), tile in new_tiles.items():
+                if col < old_n - 1 and row <= old_n - 2:
+                    updated[(col, row)] = tiles[(col, row)]
+                elif col < old_n - 1 and row == n - 1:
+                    updated[(col, row)] = tiles[(col, old_n - 1)]
+                else:
+                    updated[(col, row)] = tile
+                    fresh.append((col, row, tile))
+            new_finish = sorted([item for item in fresh if item[1] == n - 1], key=lambda item: item[0])
+            fresh = [item for item in fresh if item[1] != n - 1]
+            fresh.sort(key=lambda item: (item[0] + 0.5) ** 2 + (item[1] + 0.5) ** 2)
+            finish_line = Group(*[tiles[(col, old_n - 1)] for col in range(old_n - 1)])
+            tiles = updated
+            fades = [FadeIn(tile, shift=OUT * 2) for _, _, tile in fresh]
+            finish_fades = [FadeIn(tile, shift=DOWN * n / 4 + RIGHT * n / 2) for _, _, tile in new_finish]
+
+            old_labels = (self.left_label, self.bottom_label)
+            self.left_label = self.make_size_label(str(n), "left", visible=False)
+            self.bottom_label = self.make_size_label(str(n - 1), "bottom", visible=False)
+            life = self.add_life(visible=False)
+            old_life_value = self.life_value
+
+            def update_state(mob, alpha, old_n=old_n, n=n, old_labels=old_labels, new_labels=(self.left_label, self.bottom_label), life=life, old_life_value=old_life_value):
+                self.size_state["rows"] = interpolate(old_n, n, alpha)
+                self.size_state["cols"] = interpolate(old_n - 1, n - 1, alpha)
+                for label in old_labels:
+                    label.set_opacity(1 - alpha)
+                for label in new_labels:
+                    label.set_opacity(alpha)
+                self.life_value = interpolate(old_life_value, old_life_value + 1, alpha)
+                life.opacity_tracker.set_value(alpha)
+
+            height, center = self.get_camera_target(n)
+            self.play(
+                finish_line.animate(run_time=self.step_time).shift(DOWN * (n - old_n) * self.tile_size),
+                self.camera.frame.animate(run_time=self.step_time).reorient(0, 0, 0, center, height),
+                UpdateFromAlphaFunc(Mobject(), update_state, run_time=self.step_time),
+                AnimationGroup(*finish_fades, lag_ratio=min(2.0 / len(finish_fades), 0.5), run_time=self.step_time),
+                AnimationGroup(
+                    Animation(Mobject(), run_time=0.5 * self.step_time),
+                    AnimationGroup(
+                        *fades,
+                        lag_ratio=min(2.0 / len(fades), 0.3),
+                        run_time=0.5 * self.step_time
+                    ),
+                    lag_ratio=1,
+                    run_time=self.step_time
+                )
+            )
+            self.remove(*old_labels)
+            self.size_labels = [(label, kind) for label, kind in self.size_labels if label not in old_labels]
+            self.wait(0.2)
+        self.wait(1)
+
+    def make_board(self, n):
+        # The tiles of an empty board with the given number of rows, scaled to the common tile size and pinned by its upper-left corner
+        grid = TurboGrid(n, [])
+        grid.scale(self.tile_size)
+        shift = self.corner - grid.tiles.get_corner(UL)
+        shift[2] = 0
+        grid.shift(shift)
+        return {(col, row): grid.get_tile(col, row) for col in range(n - 1) for row in range(n)}
+
+    def get_camera_target(self, n):
+        # The frame that fits the board, with its top edge always at the same relative height
+        board_width = (n - 1) * self.tile_size
+        height = n * self.tile_size / self.board_fraction
+        center = np.array([
+            self.corner[0] + board_width / 2,
+            self.corner[1] - (0.5 - self.top_fraction) * height,
+            0
+        ])
+        return height, center
+
+    def make_size_label(self, text, kind, visible):
+        # A number for one of the braces, which refresh_view keeps at a fixed on-screen size
+        label = Tex(text, font_size=40).set_z_index(300)
+        label.applied_scale = 1.0
+        label.set_opacity(1 if visible else 0)
+        self.size_labels.append((label, kind))
+        self.add(label)
+        return label
+
+    def add_life(self, visible):
+        # One more Turbo in the life counter, which refresh_view lines up with the rest
+        life = Turbo(self.dummy_grid).set_z_index(300)
+        if not visible:
+            life.set_opacity(0)
+            life.opacity_tracker.set_value(0)
+        self.lives.append(life)
+        self.add(life)
+        return life
+
+    def refresh_view(self):
+        # Place the life counter, braces and their numbers at a fixed on-screen size and position, however far the camera has zoomed out
+        frame = self.camera.frame
+        scale = frame.get_height() / FRAME_HEIGHT
+        center_x, center_y = frame.get_center()[:2]
+
+        self.lives_label.set_height(0.32 * scale).move_to([center_x, center_y + 3.62 * scale, 0])
+        for i, life in enumerate(self.lives):
+            x = (i - (self.life_value - 1) / 2) * 0.7
+            life.set_height(0.55 * scale).move_to([center_x + x * scale, center_y + 3.05 * scale, 0])
+
+        left_x, top_y = self.corner[:2]
+        height = self.size_state["rows"] * self.tile_size
+        width = self.size_state["cols"] * self.tile_size
+        bottom_y = top_y - height
+        gap = 0.08 * scale
+        left_thickness = self.left_thickness * scale
+        bottom_thickness = self.bottom_thickness * scale
+        self.left_brace.become(self.left_template).stretch(scale, 0).stretch(height / 2, 1).move_to(
+            [left_x - gap - left_thickness / 2, top_y - height / 2, 0]
+        )
+        self.bottom_brace.become(self.bottom_template).stretch(width / 2, 0).stretch(scale, 1).move_to(
+            [left_x + width / 2, bottom_y - gap - bottom_thickness / 2, 0]
+        )
+        for label, kind in self.size_labels:
+            label.scale(scale / label.applied_scale)
+            label.applied_scale = scale
+            if kind == "left":
+                label.move_to([left_x - gap - left_thickness - 0.12 * scale - label.get_width() / 2, top_y - height / 2, 0])
+            else:
+                label.move_to([left_x + width / 2, bottom_y - gap - bottom_thickness - 0.12 * scale - label.get_height() / 2, 0])
+
+
+class SubproblemNumRowsSequence(InteractiveScene):
+    def construct(self):
+        # Show the number of rows in the successive subproblem, starting with 2024, all the way down to 2
+        values = [2024]
+        while values[-1] > 2:
+            values.append(math.ceil(values[-1] / 2))
+        chain = VGroup()
+        for i, value in enumerate(values):
+            chain.add(Tex(str(value), font_size=80))
+            if i < len(values) - 1:
+                chain.add(Arrow(ORIGIN, DOWN))
+        chain.arrange(DOWN).set_height(FRAME_HEIGHT * 0.9).to_edge(RIGHT, buff=1)
+        for i in range(0, len(chain), 2):
+            if i == 0:
+                self.play(FadeIn(chain[i]))
+            else:
+                self.play(
+                    AnimationGroup(
+                        GrowArrow(chain[i - 1], run_time=0.6),
+                        FadeIn(chain[i], shift=UP * 0.05)
+                    ),
+                    run_time=2
+                )
+
+
 class TexInteger(Integer):
     _digit_cache = {}
     _digit_drop = None
@@ -3063,10 +3600,10 @@ class BinarySearchAnalysis(TurboScene):
         final_patch = self.make_patch(2, [], (0, 0), (last["c0"], last["r0"]))
         final_patch.turbo.opacity_tracker.set_value(0)
         final_alpha = [0.0]
-        final_turbo_hook = lambda: final_patch.turbo.opacity_tracker.set_value(final_alpha[0])
+        def final_turbo_hook(): return final_patch.turbo.opacity_tracker.set_value(final_alpha[0])
         base_rows = camera_min_rows * self.board_height / FRAME_HEIGHT
-        final_out_blend = lambda: self.get_patch_blend(2 * base_rows, base_rows)
-        final_out_hook = lambda: final_patch.turbo.opacity_tracker.set_value(final_out_blend())
+        def final_out_blend(): return self.get_patch_blend(2 * base_rows, base_rows)
+        def final_out_hook(): return final_patch.turbo.opacity_tracker.set_value(final_out_blend())
         turbo_entry = self.get_entry(-1, "turbo")
         box, brace, label = box1, brace1, num1
         for level in range(1, len(self.levels)):
@@ -3160,8 +3697,8 @@ class BinarySearchAnalysis(TurboScene):
         first_zoom_time = 8
         patch_start_rows = 0.9 * (patch_n - 1 - 4) * FRAME_HEIGHT / FRAME_WIDTH
         patch_end_rows = first_zoom_height * self.board_height / (s * FRAME_HEIGHT)
-        first_blend = lambda: self.get_patch_blend(patch_start_rows, patch_end_rows)
-        first_turbo_hook = lambda: patch.turbo.opacity_tracker.set_value(first_blend())
+        def first_blend(): return self.get_patch_blend(patch_start_rows, patch_end_rows)
+        def first_turbo_hook(): return patch.turbo.opacity_tracker.set_value(first_blend())
         patch.get_monster(*local_monster).set_opacity(0)
         patch.remove(patch.turbo)
         self.play(
