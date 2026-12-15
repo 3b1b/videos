@@ -1,6 +1,11 @@
 from manim_imports_ext import *
 
 
+class ClippedUpdate(UpdateFromAlphaFunc):
+    def interpolate(self, alpha):
+        self.update_function(self.mobject, self.rate_func(clip(alpha, 0, 1)))
+
+
 V_SHAPED_DICE_JOINT = (
     (14.9, 6.2, 3.4, 0.0, 0.0, 0.0),
     (6.2, 2.9, 3.6, 0.0, 0.0, 0.0),
@@ -79,19 +84,22 @@ class RollingDie(VGroup):
             else:
                 die.set_die_opacity(die.die_opacity)
 
-        return UpdateFromAlphaFunc(self, update, run_time=run_time, rate_func=linear)
+        return ClippedUpdate(self, update, run_time=run_time, rate_func=linear)
 
-    def move_and_resize(self, center, height, **kwargs):
+    def move_and_resize(self, center, height, opacity=None, **kwargs):
         start_center = self.anchor.get_center().copy()
         start_height = self.face_height
+        start_opacity = self.die_opacity
 
         def update(die, alpha):
             die.anchor.move_to(interpolate(start_center, np.array(center), alpha))
             die.face_height = interpolate(start_height, height, alpha)
             die[0].set_height(die.face_height)
+            if opacity is not None:
+                die.set_die_opacity(interpolate(start_opacity, opacity, alpha))
             die.refresh()
 
-        return UpdateFromAlphaFunc(self, update, **kwargs)
+        return ClippedUpdate(self, update, **kwargs)
 
 
 class Coin(Group):
@@ -175,7 +183,7 @@ def flip_coin(coin, n_half_turns=None, run_time=1.5, toss_height=1.2, opacity_ra
         if opacity_range is not None:
             c.set_coin_opacity(interpolate(*opacity_range, min(alpha * run_time / opacity_time, 1)))
 
-    return UpdateFromAlphaFunc(coin, update, run_time=run_time, rate_func=linear)
+    return ClippedUpdate(coin, update, run_time=run_time, rate_func=linear)
 
 
 def get_distribution_chart(values, y_max, y_step, width, height, font_size=30):
@@ -236,7 +244,7 @@ def get_chart_value_line(chart, value, extra_height=0, color=WHITE):
 def animate_chart_to(chart, target_probabilities, **kwargs):
     start = get_chart_probabilities(chart)
     target = np.array(target_probabilities, dtype=float)
-    return UpdateFromAlphaFunc(
+    return ClippedUpdate(
         chart, lambda c, alpha: set_chart_probabilities(c, interpolate(start, target, alpha)), **kwargs
     )
 
@@ -342,7 +350,7 @@ class ExpectedValueDefinition(InteractiveScene):
         chart.fix_in_frame()
         die_target_center = [-FRAME_WIDTH / 4, 0.6, 0]
         self.play(
-            UpdateFromAlphaFunc(coin, lambda c, a: c.set_coin_opacity(1 - a), run_time=0.8),
+            ClippedUpdate(coin, lambda c, a: c.set_coin_opacity(1 - a), run_time=0.8),
             FadeOut(dividers, run_time=0.8),
             y_opacity.animate(run_time=0.8).set_value(0),
             die.move_and_resize(die_target_center, 2.6, run_time=1),
@@ -392,7 +400,7 @@ class ExpectedValueDefinition(InteractiveScene):
             avg_line.set_stroke(opacity=avg_opacity)
             avg_label.set_opacity(avg_opacity)
 
-        self.play(UpdateFromAlphaFunc(chart, update_experiment, rate_func=linear, run_time=rapid_run_time))
+        self.play(ClippedUpdate(chart, update_experiment, rate_func=linear, run_time=rapid_run_time))
 
         # Expand the expected value
         equation = get_expectation_terms([R"\frac{1}{6}"] * 2)
@@ -491,7 +499,7 @@ class ExpectedValueDefinition(InteractiveScene):
             for label, bar in zip(prob_bar_labels, c.bars):
                 label.next_to(bar, UP, SMALL_BUFF)
 
-        self.play(UpdateFromAlphaFunc(chart, update_skew), run_time=3)
+        self.play(ClippedUpdate(chart, update_skew), run_time=3)
         self.wait()
 
         # Focus on the formula
@@ -634,158 +642,256 @@ class LinearityOfExpectations(InteractiveScene):
         equation["X"].set_color(RED)
         equation["Y"].set_color(BLUE)
         equation.to_edge(UP)
-        centered_positions = {"x": -1.6, "y": 1.6}
+        top_line = Line(LEFT, RIGHT).set_width(FRAME_WIDTH).set_stroke(GREY_D, 5)
+        top_line.set_y(equation.get_bottom()[1] - 0.25)
+        middle_line = top_line.copy().set_y((top_line.get_y() - FRAME_HEIGHT / 2) / 2)
+        upper_center = (top_line.get_y() + middle_line.get_y()) / 2
+        lower_center = (middle_line.get_y() - FRAME_HEIGHT / 2) / 2
+        pair_die_height = 1.0
+        pair_spacing = 1.3
+        label_scale = 0.4 / x_label.get_height()
+        faded_opacity = 0.15
+        focus_opacity = 0.25
+        move_time = 1.5
+        line_start = 0.9 * move_time
+
+        def fade_die(die, opacity, **kwargs):
+            start = die.die_opacity
+            return ClippedUpdate(die, lambda d, a: d.set_die_opacity(interpolate(start, opacity, a)), **kwargs)
+
+        def get_pair_targets(center_y):
+            return dict(
+                x=np.array([-pair_spacing, center_y, 0]),
+                y=np.array([pair_spacing, center_y, 0]),
+                label_y=center_y + 0.85,
+            )
+
+        upper_targets = get_pair_targets(upper_center)
+        lower_targets = get_pair_targets(lower_center)
+
+        indep_x = RollingDie(value=die_x.value, fill_color=RED_E, height=die_x.face_height, center=die_x.anchor.get_center())
+        indep_y = RollingDie(value=die_y_mob.value, fill_color=BLUE_E, height=die_y_mob.face_height, center=die_y_mob.anchor.get_center())
+        indep_dice = VGroup(indep_x, indep_y)
+        indep_x_label = x_label.copy()
+        indep_y_label = y_label.copy()
+        indep_labels = VGroup(indep_x_label, indep_y_label)
+        self.add(indep_dice, indep_labels)
+
         self.play(
-            ReplacementTransform(expectation_wrappers[0][0], equation["E("][0]),
-            TransformFromCopy(x_label, equation["X"][0]),
-            ReplacementTransform(expectation_wrappers[0][1], equation[")"][0]),
-            ReplacementTransform(top_plus, equation["+"][0]),
-            ReplacementTransform(expectation_wrappers[1][0], equation["E("][1]),
-            TransformFromCopy(y_label, equation["Y"][0]),
-            ReplacementTransform(expectation_wrappers[1][1], equation[")"][1]),
-            ReplacementTransform(top_equals, equation["="][0]),
-            ReplacementTransform(expectation_wrappers[2][0], equation["E("][2]),
-            ReplacementTransform(sum_label, equation["X + Y"][0]),
-            ReplacementTransform(expectation_wrappers[2][1], equation[")"][2]),
-            FadeOut(plus),
-            FadeOut(equals),
-            sum_opacity.animate.set_value(0),
-            die_x.anchor.animate.set_x(centered_positions["x"]),
-            die_y_mob.anchor.animate.set_x(centered_positions["y"]),
-            x_label.animate.set_x(centered_positions["x"]),
-            y_label.animate.set_x(centered_positions["y"]),
-            run_time=1.5
+            AnimationGroup(
+                ReplacementTransform(expectation_wrappers[0][0], equation["E("][0]),
+                TransformFromCopy(x_label, equation["X"][0]),
+                ReplacementTransform(expectation_wrappers[0][1], equation[")"][0]),
+                ReplacementTransform(top_plus, equation["+"][0]),
+                ReplacementTransform(expectation_wrappers[1][0], equation["E("][1]),
+                TransformFromCopy(y_label, equation["Y"][0]),
+                ReplacementTransform(expectation_wrappers[1][1], equation[")"][1]),
+                ReplacementTransform(top_equals, equation["="][0]),
+                ReplacementTransform(expectation_wrappers[2][0], equation["E("][2]),
+                ReplacementTransform(sum_label, equation["X + Y"][0]),
+                ReplacementTransform(expectation_wrappers[2][1], equation[")"][2]),
+                FadeOut(plus),
+                FadeOut(equals),
+                sum_opacity.animate.set_value(0),
+                run_time=move_time
+            ),
+            indep_x.move_and_resize(upper_targets["x"], pair_die_height, opacity=focus_opacity, run_time=move_time),
+            indep_y.move_and_resize(upper_targets["y"], pair_die_height, opacity=focus_opacity, run_time=move_time),
+            die_x.move_and_resize(lower_targets["x"], pair_die_height, run_time=move_time),
+            die_y_mob.move_and_resize(lower_targets["y"], pair_die_height, run_time=move_time),
+            indep_x_label.animate(run_time=move_time).scale(label_scale).move_to([-pair_spacing, upper_targets["label_y"], 0]).set_opacity(focus_opacity),
+            indep_y_label.animate(run_time=move_time).scale(label_scale).move_to([pair_spacing, upper_targets["label_y"], 0]).set_opacity(focus_opacity),
+            x_label.animate(run_time=move_time).scale(label_scale).move_to([-pair_spacing, lower_targets["label_y"], 0]),
+            y_label.animate(run_time=move_time).scale(label_scale).move_to([pair_spacing, lower_targets["label_y"], 0]),
+            GrowFromCenter(top_line, time_span=(line_start, line_start + 1)),
+            GrowFromCenter(middle_line, time_span=(line_start, line_start + 1)),
         )
         self.remove(sum_number)
         self.add(equation)
 
         # Show how the dice can be correlated
-        faded_opacity = 0.15
-        arrow = Arrow(die_x.get_right(), die_y_mob.get_left(), buff=0.15, fill_color=YELLOW, thickness=4)
+        joint = get_correlated_dice_joint()
 
-        def fade_die(die, opacity, **kwargs):
-            start = die.die_opacity
-            return UpdateFromAlphaFunc(die, lambda d, a: d.set_die_opacity(interpolate(start, opacity, a)), **kwargs)
+        def get_correlation_arcs(left_die, right_die):
+            start = left_die.get_right() + 0.08 * RIGHT
+            end = right_die.get_left() + 0.08 * LEFT
+            arcs = VGroup()
+            for angle, width, opacity in [(1.7, 1.5, 0.5), (0.9, 4.0, 0.9), (0.3, 2.5, 0.75), (-0.55, 3.5, 0.85), (-1.3, 2.0, 0.6)]:
+                arc = ArcBetweenPoints(start, end, angle=angle)
+                arc.set_stroke(YELLOW, width=[0.3 * width, width, 0.3 * width], opacity=[0.2 * opacity, opacity, 0.2 * opacity])
+                arcs.add(arc)
+            return arcs
 
+        def get_conditional_chart(first_value):
+            row = joint[first_value - 1] / joint[first_value - 1].sum()
+            mini_chart = get_distribution_chart(range(1, 7), y_max=0.7, y_step=0.1, width=3.0, height=1.4, font_size=24)
+            mini_chart.next_to(die_y_mob, RIGHT, buff=0.6)
+            mini_chart.shift((die_y_mob.get_bottom()[1] - mini_chart.axes.c2p(0, 0)[1]) * UP)
+            set_chart_probabilities(mini_chart, row)
+            return mini_chart
+
+        def show_conditional_chart(mini_chart):
+            return AnimationGroup(
+                ShowCreation(mini_chart.axes.x_axis),
+                LaggedStart(*(
+                    FadeIn(VGroup(bar, label))
+                    for bar, label in zip(mini_chart.bars, mini_chart.x_labels)
+                ), lag_ratio=0.1),
+            )
+
+        arcs = get_correlation_arcs(die_x, die_y_mob)
+        self.play(LaggedStartMap(ShowCreation, arcs, lag_ratio=0.15, run_time=1.5))
         self.play(fade_die(die_y_mob, faded_opacity))
         self.wait(0.2)
         self.play(die_x.roll(6), run_time=0.7)
-        self.play(GrowArrow(arrow), die_y_mob.roll(5, opacity_range=(faded_opacity, 1)), run_time=0.7)
+        high_chart = get_conditional_chart(6)
+        self.play(show_conditional_chart(high_chart))
+        self.play(die_y_mob.roll(5, opacity_range=(faded_opacity, 1)), run_time=0.7)
         self.wait(0.5)
-        self.play(fade_die(die_y_mob, faded_opacity), arrow.animate.set_opacity(faded_opacity))
+        self.play(fade_die(die_y_mob, faded_opacity), FadeOut(high_chart))
         self.play(die_x.roll(2), run_time=0.7)
-        self.play(arrow.animate.set_opacity(1), die_y_mob.roll(1, opacity_range=(faded_opacity, 1)), run_time=0.7)
+        low_chart = get_conditional_chart(2)
+        self.play(show_conditional_chart(low_chart))
+        self.play(die_y_mob.roll(1, opacity_range=(faded_opacity, 1)), run_time=0.7)
         self.wait(2)
 
-        expectations = VGroup(
-            Tex("E(X) = 3.5", font_size=40).next_to(die_x, DOWN, buff=0.5),
-            Tex("E(Y) = 3.5", font_size=40).next_to(die_y_mob, DOWN, buff=0.5),
+        # Show the expected values for all four dice
+        expectations = VGroup()
+        for die, name, color in [(indep_x, "X", RED), (indep_y, "Y", BLUE), (die_x, "X", RED), (die_y_mob, "Y", BLUE)]:
+            expectation = Tex(f"E({name}) = 3.5", font_size=30).next_to(die, DOWN, buff=0.2)
+            expectation[name].set_color(color)
+            expectations.add(expectation)
+        self.play(
+            FadeOut(low_chart),
+            fade_die(indep_x, 1),
+            fade_die(indep_y, 1),
+            indep_labels.animate.set_opacity(1),
         )
-        expectations[0]["X"].set_color(RED)
-        expectations[1]["Y"].set_color(BLUE)
         self.play(FadeIn(expectations), run_time=1.5)
         self.wait()
 
-        # Run a correlated experiment
-        chart = get_distribution_chart(range(2, 13), y_max=0.2, y_step=0.05, width=6.2, height=4)
-        chart.move_to([FRAME_WIDTH / 4, -0.6, 0])
+        # Run both experiments
         left_shift = -FRAME_WIDTH / 4 * RIGHT
-        self.play(FadeOut(arrow))
+        chart_kwargs = dict(y_max=0.2, y_step=0.05, width=6.0, height=1.75, font_size=26)
+        upper_chart = get_distribution_chart(range(2, 13), **chart_kwargs)
+        lower_chart = get_distribution_chart(range(2, 13), **chart_kwargs)
+        upper_chart.set_x(FRAME_WIDTH / 4)
+        lower_chart.set_x(FRAME_WIDTH / 4)
+        upper_chart.shift((upper_center - 1.0 - upper_chart.axes.c2p(0, 0)[1]) * UP)
+        lower_chart.shift((lower_center - 0.785 - lower_chart.axes.c2p(0, 0)[1]) * UP)
+        charts = VGroup(upper_chart, lower_chart)
         self.play(
-            die_x.anchor.animate.shift(left_shift),
-            die_y_mob.anchor.animate.shift(left_shift),
-            *(mob.animate.shift(left_shift) for mob in (x_label, y_label, expectations)),
-            FadeIn(VGroup(chart.axes, chart.x_labels, chart.y_labels), shift=LEFT * 2),
+            *(die.anchor.animate.shift(left_shift) for die in (indep_x, indep_y, die_x, die_y_mob)),
+            *(mob.animate.shift(left_shift) for mob in (indep_labels, x_label, y_label, expectations, arcs)),
+            *(FadeIn(VGroup(chart.axes, chart.x_labels, chart.y_labels), shift=LEFT * 2) for chart in charts),
             run_time=1.5
         )
-        self.add(chart.bars)
+        self.add(upper_chart.bars, lower_chart.bars)
 
-        joint = get_correlated_dice_joint()
+        indep_samples = [(random.randint(1, 6), random.randint(1, 6)) for _ in range(self.n)]
         cells = [(i + 1, j + 1) for i in range(6) for j in range(6)]
-        samples = random.choices(cells, weights=joint.ravel(), k=self.n)
-        sums = [a + b for a, b in samples]
+        corr_samples = random.choices(cells, weights=joint.ravel(), k=self.n)
 
-        avg_line = get_chart_value_line(chart, 7, extra_height=0.3, color=YELLOW)
-        avg_label = VGroup(
-            Text("Avg. =", font_size=30),
-            DecimalNumber(7, num_decimal_places=2, font_size=30),
-        ).set_color(YELLOW).arrange(RIGHT, buff=0.15)
-        avg_label.next_to(avg_line, UP, SMALL_BUFF)
-        avg_line.set_stroke(opacity=0)
-        avg_label.set_opacity(0)
-        self.add(avg_line, avg_label)
+        def get_avg_marker(chart):
+            line = get_chart_value_line(chart, 7, extra_height=0.2, color=YELLOW)
+            label = VGroup(
+                Text("Avg. =", font_size=26),
+                DecimalNumber(7, num_decimal_places=2, font_size=26),
+            ).set_color(YELLOW).arrange(RIGHT, buff=0.12)
+            label.next_to(line, UP, SMALL_BUFF)
+            line.set_stroke(opacity=0)
+            label.set_opacity(0)
+            return line, label
+
+        upper_avg_line, upper_avg_label = get_avg_marker(upper_chart)
+        lower_avg_line, lower_avg_label = get_avg_marker(lower_chart)
+        self.add(upper_avg_line, upper_avg_label, lower_avg_line, lower_avg_label)
 
         tail_arrows = VGroup(*(
-            Arrow(label.get_bottom() + 0.7 * DOWN, label.get_bottom() + 0.1 * DOWN, buff=0, fill_color=YELLOW, thickness=3)
-            for label in (chart.x_labels[0], chart.x_labels[-1])
+            Arrow(label.get_bottom() + 0.43 * DOWN, label.get_bottom() + 0.08 * DOWN, buff=0, fill_color=YELLOW, thickness=3)
+            for label in (lower_chart.x_labels[0], lower_chart.x_labels[-1])
         ))
 
         experiment_run_time = 5
         avg_fade_start = experiment_run_time * 5 / self.n
         avg_fade_time = 2
+        experiments = [
+            (upper_chart, indep_samples, indep_x, indep_y, upper_avg_line, upper_avg_label),
+            (lower_chart, corr_samples, die_x, die_y_mob, lower_avg_line, lower_avg_label),
+        ]
 
-        def update_experiment(c, alpha):
+        def update_experiments(mob, alpha):
             k = max(1, int(round(alpha * self.n)))
-            counts = np.bincount(np.array(sums[:k]) - 2, minlength=11)
-            set_chart_probabilities(c, counts / k)
-            first, second = samples[k - 1]
-            if die_x.value != first:
-                die_x.set_face(first)
-            if die_y_mob.value != second:
-                die_y_mob.set_face(second)
-            average = np.mean(sums[:k])
-            x = chart_value_to_point(chart, average)[0]
-            avg_line.set_x(x)
-            avg_label[1].set_value(average)
-            avg_label.arrange(RIGHT, buff=0.15)
-            avg_label.next_to(avg_line, UP, SMALL_BUFF)
             avg_opacity = clip((alpha * experiment_run_time - avg_fade_start) / avg_fade_time, 0, 1)
-            avg_line.set_stroke(opacity=avg_opacity)
-            avg_label.set_opacity(avg_opacity)
+            for chart, samples, first_die, second_die, avg_line, avg_label in experiments:
+                sums = np.array([a + b for a, b in samples[:k]])
+                set_chart_probabilities(chart, np.bincount(sums - 2, minlength=11) / k)
+                first, second = samples[k - 1]
+                if first_die.value != first:
+                    first_die.set_face(first)
+                if second_die.value != second:
+                    second_die.set_face(second)
+                average = sums.mean()
+                avg_line.set_x(chart_value_to_point(chart, average)[0])
+                avg_label[1].set_value(average)
+                avg_label.arrange(RIGHT, buff=0.12)
+                avg_label.next_to(avg_line, UP, SMALL_BUFF)
+                avg_line.set_stroke(opacity=avg_opacity)
+                avg_label.set_opacity(avg_opacity)
 
         self.play(
-            UpdateFromAlphaFunc(chart, update_experiment, rate_func=linear),
+            ClippedUpdate(charts, update_experiments, rate_func=linear),
             AnimationGroup(*map(GrowArrow, tail_arrows), lag_ratio=0.3, time_span=(avg_fade_start, avg_fade_start + 1)),
             run_time=experiment_run_time
         )
 
-        # Compare against the true distribution
-        true_distribution = np.zeros(11)
+        # Compare against the true distributions
+        indep_distribution = np.zeros(11)
+        corr_distribution = np.zeros(11)
         for i in range(6):
             for j in range(6):
-                true_distribution[i + j] += joint[i, j]
-        expected_sum = np.dot(np.arange(2, 13), true_distribution)
-        e_line = get_chart_value_line(chart, expected_sum)
-        e_label = Tex("E(X + Y) = 7", font_size=36)
-        e_label["X"].set_color(RED)
-        e_label["Y"].set_color(BLUE)
-        e_label.next_to(e_line, UP, SMALL_BUFF)
-        true_bars = chart.bars.copy()
-        y_unit = chart.axes.y_axis.get_unit_size()
-        for bar, p in zip(true_bars, true_distribution):
-            bar.set_height(max(min(p, chart.y_max) * y_unit, 1e-3), stretch=True, about_edge=DOWN)
+                indep_distribution[i + j] += 1 / 36
+                corr_distribution[i + j] += joint[i, j]
+
+        true_bar_groups = VGroup()
+        e_markers = VGroup()
+        for chart, distribution in [(upper_chart, indep_distribution), (lower_chart, corr_distribution)]:
+            true_bars = chart.bars.copy()
+            y_unit = chart.axes.y_axis.get_unit_size()
+            for bar, p in zip(true_bars, distribution):
+                bar.set_height(max(min(p, chart.y_max) * y_unit, 1e-3), stretch=True, about_edge=DOWN)
+            true_bar_groups.add(true_bars)
+            e_line = get_chart_value_line(chart, np.dot(np.arange(2, 13), distribution))
+            e_label = Tex("E(X + Y) = 7", font_size=30)
+            e_label["X"].set_color(RED)
+            e_label["Y"].set_color(BLUE)
+            e_label.next_to(e_line, UP, SMALL_BUFF)
+            e_markers.add(VGroup(e_line, e_label))
+
         self.play(
-            FadeOut(chart.bars),
-            FadeIn(true_bars),
-            FadeOut(avg_line),
-            FadeOut(avg_label),
-            FadeIn(e_line),
-            FadeIn(e_label),
+            *(FadeOut(chart.bars) for chart in charts),
+            FadeIn(true_bar_groups),
+            FadeOut(VGroup(upper_avg_line, upper_avg_label, lower_avg_line, lower_avg_label)),
+            FadeIn(e_markers),
             ShowPassingFlash(
                 SurroundingRectangle(equation, stroke_width=2, stroke_color=YELLOW, buff=0.2),
                 run_time=2
             ),
             run_time=2
         )
-        self.remove(true_bars)
-        set_chart_probabilities(chart, true_distribution)
-        chart.bars.set_fill(TEAL, 1)
-        self.add(chart.bars)
+        self.remove(true_bar_groups)
+        for chart, distribution in [(upper_chart, indep_distribution), (lower_chart, corr_distribution)]:
+            set_chart_probabilities(chart, distribution)
+            chart.bars.set_fill(TEAL, 1)
+            self.add(chart.bars)
         self.wait(2)
 
         # Center the equation
         self.play(
-            FadeOut(VGroup(dice, x_label, y_label, expectations, chart, e_line, e_label, tail_arrows), run_time=1),
+            FadeOut(VGroup(
+                dice, indep_dice, x_label, y_label, indep_labels, expectations, arcs,
+                charts, e_markers, tail_arrows
+            ), run_time=1),
             equation.animate(run_time=1.5).scale(1.5).move_to(ORIGIN)
         )
         self.wait()
