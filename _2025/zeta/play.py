@@ -45,7 +45,8 @@ class ZetaSum(InteractiveScene):
         self.add_partial_sum_path()
 
         # Move to various values
-        self.play(s_tracker.animate.set_value(zeta_zeros[0]), run_time=3)
+        self.play(s_tracker.animate.set_value(1 / 2 + 1j), run_time=3)
+        self.play(s_tracker.animate.set_value(zeta_zeros[2]), run_time=3)
 
         # Change exponential constant
         self.play(exp_const_tracker.animate.set_value(0.01), run_time=3)
@@ -167,7 +168,7 @@ class ZetaLogDerivSum(ZetaSum):
         # Move to various values
         self.play(s_tracker.animate.set_value(-1 + 5j))
         self.play(s_tracker.animate.set_value(0.5 + 5j), run_time=3)
-        self.play(s_tracker.animate.set_value(zeta_zeros[5]), run_time=5)
+        self.play(s_tracker.animate.set_value(zeta_zeros[1]), run_time=5)
         self.play(s_tracker.animate.increment_value(-0.25), run_time=3)
 
         self.play(exp_const_tracker.animate.set_value(0.1), run_time=3)
@@ -189,3 +190,34 @@ class ZetaLogDerivSum(ZetaSum):
         weights = self.base_weights * np.exp(-exp_const * self.sample_ns)
         return weights * (self.sample_ns**(-s))
 
+
+class LogNumberLine(InteractiveScene):
+    def construct(self):
+        axes = Axes((0, 5), (-5, 5), width=12, height=6)
+        self.add(axes)
+
+        zeros = get_zeta_zeros(50)
+        primes = get_first_n_primes(1_000)
+
+        line = Line(UP, DOWN).set_height(0.5).set_stroke(YELLOW, 3)
+        log_prime_lines = VGroup(
+            line.copy().scale(1 / k).move_to(axes.c2p(math.log(p**k), 0))
+            for p in primes
+            for k in range(1, int(math.ceil(5 / math.log(p))))
+        )
+
+        def get_wave(zeros):
+            wave = axes.get_graph(
+                lambda x: sum(
+                    -math.cos(x * rho.imag) * math.exp((rho.real - 1) * x)
+                    for rho in zeros
+                ),
+                x_range=(0, 10, 0.05)
+            )
+            wave.set_stroke(WHITE, 1)
+            return wave
+
+        wave = get_wave(zeros[1:2])
+
+        self.add(log_prime_lines)
+        self.add(wave)
