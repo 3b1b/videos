@@ -895,3 +895,38 @@ class LinearityOfExpectations(InteractiveScene):
             equation.animate(run_time=1.5).scale(1.5).move_to(ORIGIN)
         )
         self.wait()
+
+
+class WriteRandomVariable(InteractiveScene):
+    def construct(self):
+        # Write "Random Variable"
+        self.play(Write(TexText("Random Variable", font_size=80).to_edge(UP, buff=1)))
+        self.wait(1)
+
+
+class ZEquals7Label(InteractiveScene):
+    def construct(self):
+        # Place the label
+        z_label = Tex("Z = 7", font_size=48).align_to(ORIGIN, LEFT)
+        self.add(BackgroundRectangle(z_label, buff=0.3).round_corners(0.2), z_label)
+
+
+class ZEquals8Label(InteractiveScene):
+    def construct(self):
+        # Place the label
+        z_label = Tex("Z = 8", font_size=48).align_to(ORIGIN, LEFT)
+        self.add(BackgroundRectangle(z_label, buff=0.3).round_corners(0.2), z_label)
+
+
+class ZEquals9Label(InteractiveScene):
+    def construct(self):
+        # Place the label
+        z_label = Tex("Z = 9", font_size=48).align_to(ORIGIN, LEFT)
+        self.add(BackgroundRectangle(z_label, buff=0.3).round_corners(0.2), z_label)
+
+
+class ZEquals10Label(InteractiveScene):
+    def construct(self):
+        # Place the label
+        z_label = Tex("Z = 10", font_size=48).align_to(ORIGIN, LEFT)
+        self.add(BackgroundRectangle(z_label, buff=0.3).round_corners(0.2), z_label)
