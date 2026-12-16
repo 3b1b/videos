@@ -3918,6 +3918,7 @@ class ShowEncodingScene(InteractiveScene):
         length_unit.next_to(length_label, DOWN, buff=0.08)
         self.length_bits = (zeros, ones)
         message_length = VGroup(length_label, self.length_counter["digits"], equals, zeros, ones)
+        self.message_length = message_length
         self.set_message_length(0)
 
         encoded_side = VGroup(arrow, encoded_title, bit_count, message_length, length_unit)
@@ -3937,6 +3938,7 @@ class ShowEncodingScene(InteractiveScene):
             bits_added_start, show_bits=not self.two_pass,
         ))
         encoding_group.update()
+        self.encoding_group = encoding_group
         self.add(encoding_group)
 
         self.highlight_mobs = VGroup()
@@ -5289,6 +5291,19 @@ class USConstitutionWithDiagram(InteractiveScene):
 
         self.wait(2)
 
+        # Show lines
+        self.clear()
+        layer = layer_group[-1]
+        length = number_line.get_y() - layer.get_y(DOWN) + 0.5
+        lines = VGroup(
+            Line(ORIGIN, length * UP).move_to(rect.get_corner(DL), DOWN).set_stroke(RED, 1)
+            for rect in layer
+            if isinstance(rect, Rectangle)
+        )
+
+        self.play(Write(lines, stroke_color=RED, lag_ratio=0.1, run_time=6))
+        self.wait()
+
     def get_code(self, low, high, n_bits):
         while True:
             scale = 2**n_bits
@@ -5420,6 +5435,10 @@ class HamletWithDiagram(USConstitutionWithDiagram):
         return steps, pieces
 
 
+class HamletWithDiagramQwen(USConstitutionWithDiagram):
+    text = HamletWithDiagram.text
+
+
 class MathWikipedia(USConstitutionWithDiagram):
     text = """
         Mathematics is a field of knowledge concerned with abstract concepts such as numbers,
@@ -5443,6 +5462,12 @@ class MathWikipedia(USConstitutionWithDiagram):
     max_label_level = 12
     max_text_chars = 140
     max_bits_chars = 120
+
+
+class AaronName(HamletWithDiagram):
+    text = "aaron"
+    nanogpt_start_text = " "
+    nanogpt_alphabet = "abcdefghijklmnopqrstuvwxyz"
 
 
 class InitialConstitutionExample(InteractiveScene):
@@ -6024,6 +6049,17 @@ class CharacterCodeScene(InteractiveScene):
     bits_per_line = 56
     bit_colors = (WHITE, GREY_C)
     table_color = TEAL
+    text = " ".join("""
+        We the People of the United States,
+        in Order to form a more perfect Union,
+        establish Justice, insure domestic Tranquility,
+        provide for the common defence,
+        promote the general Welfare,
+        and secure the Blessings of Liberty to ourselves and our Posterity,
+        do ordain and establish this Constitution for the United States of America.
+    """.split())
+    text_font_size = 24
+    bit_font_size = 20
 
     def get_codes(self):
         raise NotImplementedError
@@ -6032,15 +6068,7 @@ class CharacterCodeScene(InteractiveScene):
         # Set up the code table
         codes = self.get_codes()
         alphabet = self.alphabet
-        text = " ".join("""
-            We the People of the United States,
-            in Order to form a more perfect Union,
-            establish Justice, insure domestic Tranquility,
-            provide for the common defence,
-            promote the general Welfare,
-            and secure the Blessings of Liberty to ourselves and our Posterity,
-            do ordain and establish this Constitution for the United States of America.
-        """.split())
+        text = self.text
 
         columns = [
             [char for char in alphabet if char.islower()],
@@ -6071,6 +6099,7 @@ class CharacterCodeScene(InteractiveScene):
         divider = Line(4 * UP, 4 * DOWN).set_stroke(GREY_B, 1)
         divider.set_x(-0.9)
         self.add(title, divider, rows)
+        self.codeword_group = VGroup(title, divider, rows)
 
         # Set up the text and bits
         right_center = (divider.get_x() + FRAME_WIDTH / 2) / 2
@@ -6078,12 +6107,12 @@ class CharacterCodeScene(InteractiveScene):
         lines = []
         current = []
         for word in text.split():
-            if current and Text(" ".join([*current, word]), font_size=24).get_width() > right_width:
+            if current and Text(" ".join([*current, word]), font_size=self.text_font_size).get_width() > right_width:
                 lines.append(" ".join(current))
                 current = []
             current.append(word)
         lines.append(" ".join(current))
-        text_mob = Text("\n".join(lines), font_size=24, alignment="LEFT")
+        text_mob = Text("\n".join(lines), font_size=self.text_font_size, alignment="LEFT")
         text_mob.move_to(np.array([right_center, 3.6, 0]), UP)
         glyph_counts = [0]
         for char in text:
@@ -6098,7 +6127,7 @@ class CharacterCodeScene(InteractiveScene):
         for char in text:
             bit_ends.append(bit_ends[-1] + len(codes[char]))
         bit_lines = VGroup(
-            Text(bit_string[i:i + self.bits_per_line], font="Consolas", font_size=20)
+            Text(bit_string[i:i + self.bits_per_line], font="Consolas", font_size=self.bit_font_size)
             for i in range(0, len(bit_string), self.bits_per_line)
         )
         line_step = 1.6 * bit_lines[0].get_height()
@@ -6156,6 +6185,10 @@ class CharacterCodeScene(InteractiveScene):
         text_display.add_updater(update_text)
         bits_display.add_updater(update_bits)
         self.add(text_display, bits_display, count_group, arrow)
+        self.text_display = text_display
+        self.bits_display = bits_display
+        self.text_to_bits_arrow = arrow
+        self.count_group = count_group
 
         # Encode the text
         def get_highlight(char_index):

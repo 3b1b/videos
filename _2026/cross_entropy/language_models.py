@@ -313,7 +313,8 @@ class NextTokenPredictions(InteractiveScene):
 class TokensAndPredictions2(NextTokenPredictions):
     def construct(self):
         # Set up tokens (Not great that I keep copy pasting this)
-        text = "Once upon a time, there was a tiny pi creature"
+        # text = "Once upon a time, there was a tiny pi creature"
+        text = "The units of subdivision are a choice"
         text_mob = Text(text)
         text_mob.center()
 
