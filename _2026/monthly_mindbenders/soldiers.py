@@ -9,6 +9,7 @@ class ClippedUpdate(UpdateFromAlphaFunc):
 
 class Soldiers(InteractiveScene):
     samples = 4
+    # board_radius = 20
     board_radius = 10
 
     def construct(self):
@@ -84,7 +85,26 @@ class Soldiers(InteractiveScene):
             for soldier in soldiers
         }
         jumps = self.plan_jumps(n_jumps=20, seed=1)
+        arrow_index = 7
+        arrow_xs = np.linspace(-self.board_radius + 1, self.board_radius - 1, max(2, int(round(self.board_radius / 1.25))))
+        forward_arrows = self.get_forward_arrows(dividing_line.get_y(), arrow_xs)
+        row_rects = self.get_row_rectangles(background).shift(OUT * 0.01)
+        farthest_row = -1
+
+        def update_row_highlight(highlight):
+            if farthest_row < 0:
+                highlight.set_stroke(opacity=0)
+                return
+            rect = row_rects[farthest_row]
+            highlight.match_points(rect)
+            highlight.set_stroke(YELLOW, 3, opacity=clip(rect.get_fill_opacity() / row_rects.max_opacity, 0, 1))
+
+        row_highlight = VMobject().set_fill(opacity=0).set_z_index(-1)
+        row_highlight.add_updater(update_row_highlight)
+
         for index, (start, over, end) in enumerate(jumps):
+            if index == arrow_index:
+                self.add(forward_arrows, row_rects, row_highlight)
             jumper = soldier_at.pop(start)
             jumped = soldier_at.pop(over)
             soldier_at[end] = jumper
@@ -103,13 +123,716 @@ class Soldiers(InteractiveScene):
                         run_time=jump_time
                     ),
                 )
+            farthest_row = max(farthest_row, end[1])
+        self.remove(forward_arrows)
+        self.wait(2)
+
+        # Restore the pegs and the camera position
+        lower_spots = [
+            (x, y)
+            for x in range(-self.board_radius, self.board_radius + 1)
+            for y in range(-self.board_radius, 0)
+        ]
+        empty_spots = [spot for spot in lower_spots if spot not in soldier_at]
+        upper_positions = sorted((pos for pos in soldier_at if pos[1] >= 0), key=lambda p: p[0])
+
+        restore_items = []
+        for pos in upper_positions:
+            soldier = soldier_at.pop(pos)
+            spot = min(empty_spots, key=lambda e: (e[0] - pos[0]) ** 2 + (e[1] - pos[1]) ** 2)
+            empty_spots.remove(spot)
+            soldier_at[spot] = soldier
+            restore_items.append((spot[0], self.lift_soldier_to(soldier, spot)))
+
+        for spot in empty_spots:
+            new_soldier = self.get_soldier(*spot).set_z_index(5)
+            soldiers.add(new_soldier)
+            soldier_at[spot] = new_soldier
+            restore_items.append((spot[0], FadeIn(new_soldier, shift=0.5 * IN)))
+
+        restore_items.sort(key=lambda item: item[0])
+        lag_ratio = 0.08
+        restore_time = 3
+        self.set_camera_target_position(0, 34, 0, (0, -2.11, 0), 11.04, drift_time=restore_time)
+        row_highlight.clear_updaters()
+        self.play(
+            LaggedStart(*(anim for _, anim in restore_items), lag_ratio=lag_ratio),
+            FadeOut(row_highlight),
+            run_time=restore_time
+        )
         self.wait()
 
-    def plan_jumps(self, n_jumps=20, seed=1, target=(0, 4), noise=0.02):
+        # Highlight two cells and show the distance between them
+        def get_hole(x, y):
+            return min(holes, key=lambda h: get_norm(h.get_center()[:2] - np.array([x, y])))
+
+        point_a = np.array([-4, -2, 0.02])
+        point_b = np.array([3, 3, 0.02])
+        corner = np.array([point_b[0], point_a[1], 0.02])
+        hole_a = get_hole(*point_a[:2])
+        hole_b = get_hole(*point_b[:2])
+        kept_holes = {id(hole_a), id(hole_b)}
+        faded_holes = VGroup(*(hole for hole in holes if id(hole) not in kept_holes))
+        active_soldiers = Group(*soldier_at.values())
+        dimmed = [faded_holes, row_rects]
+        for hole in (hole_a, hole_b):
+            hole.save_state()
+
+        x_line = DashedLine(point_a, corner, dash_length=0.15).set_stroke(YELLOW, 4)
+        y_line = DashedLine(corner, point_b, dash_length=0.15).set_stroke(GREEN, 4)
+        x_label = Tex("x", font_size=60).set_color(YELLOW).next_to(x_line, DOWN, buff=0.2)
+        y_label = Tex("y", font_size=60).set_color(GREEN).next_to(y_line, RIGHT, buff=0.2)
+        distance_marks = VGroup(x_line, y_line, x_label, y_label).set_z_index(6)
+
+        dist_equation = Tex(R"\text{dist} = x + y", font_size=90).set_backstroke(BLACK, 4)
+        dist_equation["x"][-1].set_fill(YELLOW)
+        dist_equation["y"][0].set_fill(GREEN)
+        dist_equation.shift(UP * 2 + LEFT * 1.5).fix_in_frame().set_z_index(10)
+
+        self.play(
+            active_soldiers.animate.set_opacity(0),
+            *(mob.animate.set_opacity(0.3) for mob in dimmed),
+            hole_a.animate.set_stroke(width=4),
+            hole_b.animate.set_stroke(width=4),
+        )
+        self.play(
+            ShowCreation(x_line, time_span=(0, 1.25)),
+            Write(x_label, time_span=(0, 1.25)),
+            ShowCreation(y_line, time_span=(1.25, 2.5)),
+            Write(y_label, time_span=(1.25, 2.5)),
+            Write(dist_equation, stroke_color=WHITE, run_time=2.5),
+        )
+        self.wait(2)
+        self.play(
+            FadeOut(distance_marks),
+            FadeOut(dist_equation),
+            active_soldiers.animate.set_opacity(1),
+            *(mob.animate.set_opacity(1) for mob in dimmed),
+            hole_a.animate.restore(),
+            hole_b.animate.restore(),
+        )
+
+        # Mark the target and its unreachable rows
+        target = np.array([0, 4, 0])
+        target_radius = 0.3
+        target_circle = self.get_archery_target(outer_radius=target_radius)
+        target_circle.move_to(target + 0.02 * OUT).set_z_index(6)
+        self.play(FadeIn(target_circle, shift=0.1 * IN))
+        self.play(row_rects[target[1]:].animate.set_fill(RED))
+        self.wait()
+
+        # Show the correct weights
+        weight_radius = min(self.board_radius, 12)
+        weight_labels = VGroup()
+        for x in range(-weight_radius, weight_radius + 1):
+            for y in range(-weight_radius, weight_radius + 1):
+                d = abs(x - target[0]) + abs(y - target[1])
+                label = Tex(f"\\varphi^{{{-d}}}", font_size=20)
+                label_offset = target_radius if (x, y) == tuple(target[:2]) else 0.12
+                label.next_to(np.array([x, y, 0]) + label_offset * RIGHT, RIGHT, buff=0.05)
+                label.shift(0.03 * OUT).apply_depth_test()
+                weight_labels.add(label)
+        weight_labels.sort(lambda p: abs(p[0] - target[0]) + abs(p[1] - target[1]))
+        weight_labels.set_z_index(6)
+        self.play(FadeIn(weight_labels, run_time=1.5))
+        self.wait(3)
+        self.remove(weight_labels)
+
+        # Zoom in on 3 lattice points
+        lattice_points = [(-2, -2), (-2, -1), (-2, 0)]
+        back_soldier, middle_soldier = (soldier_at[point] for point in lattice_points[:2])
+        other_soldiers = Group(*(
+            soldier for point, soldier in soldier_at.items() if point not in lattice_points[:2]
+        ))
+        lattice_holes = [get_hole(*point) for point in lattice_points]
+        lattice_hole_ids = {id(hole) for hole in lattice_holes}
+        other_holes = VGroup(*(hole for hole in holes if id(hole) not in lattice_hole_ids))
+        hole_colors = [hole.get_stroke_color() for hole in lattice_holes]
+        highlight_width = 9
+
+        self.play(
+            frame.animate.reorient(70, 63, 0, (0.23, 0.21, 1.08), 5.37),
+            other_soldiers.animate.set_opacity(0),
+            row_rects.animate.set_opacity(0.1),
+            other_holes.animate.set_opacity(0.3),
+            run_time=2
+        )
+
+        # Step through the holes and do the jump
+        def reset_hole(index):
+            lattice_holes[index].set_stroke(hole_colors[index], hole_stroke_width)
+
+        def highlight_holes(colors, keep_last=True):
+            for index, color in enumerate(colors):
+                lattice_holes[index].set_stroke(color, highlight_width)
+                if index < len(colors) - 1 or not keep_last:
+                    self.wait(0.6)
+                    reset_hole(index)
+
+        highlight_holes([PURE_GREEN, PURE_GREEN, PURE_RED])
+        soldier_at.pop(lattice_points[0])
+        soldier_at.pop(lattice_points[1])
+        soldier_at[lattice_points[2]] = back_soldier
+        ghost_opacity = 0.2
+        back_ghost = back_soldier.copy().set_opacity(ghost_opacity)
+        self.play(
+            lattice_holes[2].animate.set_stroke(hole_colors[2], hole_stroke_width),
+            self.arc_soldier_jump(back_soldier, middle_soldier, run_time=1.5, time_traced=1.5),
+            FadeIn(back_ghost),
+            Succession(
+                middle_soldier.animate.set_color(RED),
+                middle_soldier.animate.set_color(RED).set_opacity(ghost_opacity),
+                run_time=1
+            ),
+        )
+        self.wait(0.5)
+        highlight_holes([PURE_RED, PURE_RED, PURE_GREEN])
+
+        # Label the distances to the target
+        camera_to_world = frame.get_inverse_camera_rotation_matrix().T
+        distance_labels = VGroup()
+        for point, text in zip(reversed(lattice_points), ["d", "d + 1", "d + 2"]):
+            label = Tex(text, font_size=30)
+            label.apply_matrix(camera_to_world, about_point=label.get_center())
+            label.move_to(np.array([*point, 0]) + (0.7 if text == "d" else 0.7) * OUT)
+            distance_labels.add(label)
+        distance_labels.set_z_index(10)
+        self.play(LaggedStart(
+            *(FadeIn(label, shift=0.1 * OUT) for label in distance_labels),
+            lag_ratio=1.1
+        ))
+        self.wait(3)
+
+        # Guess a weight of (1/2)^d
+        half_weight_labels = VGroup()
+        exponent_parts = []
+        base_parts = []
+        for point, exponent in zip(reversed(lattice_points), ["d", "d + 1", "d + 2"]):
+            label = Tex(Rf"\left(\tfrac{{1}}{{2}}\right)^{{{exponent}}}", font_size=20)
+            label.next_to(np.array([*point, 0]) + 0.12 * RIGHT, RIGHT, buff=0.05)
+            label.shift(0.03 * OUT)
+            half_weight_labels.add(label)
+            glyphs = sorted(label.family_members_with_points(), key=lambda m: m.get_x())
+            n_exponent = len(exponent.replace(" ", ""))
+            exponent_parts.append(VGroup(*glyphs[-n_exponent:]))
+            base_parts.append(VGroup(*glyphs[:-n_exponent]))
+        half_weight_labels.set_z_index(10)
+
+        self.play(
+            frame.animate.reorient(-1, 45, 0, (-1.09, -0.17, 0.41), 5.37),
+            lattice_holes[2].animate.set_stroke(hole_colors[2], hole_stroke_width),
+            *(ReplacementTransform(label, part) for label, part in zip(distance_labels, exponent_parts)),
+            *(FadeIn(part, time_span=(1, 2)) for part in base_parts),
+            run_time=2
+        )
+        self.remove(*exponent_parts, *base_parts)
+        self.add(half_weight_labels)
+        self.wait()
+
+        # Show the weights graphically
+        max_prism_distance = 20
+        prism_height_scale = 3
+        min_prism_height = 1 / 768
+        prisms = Group()
+        for x in range(-self.board_radius, self.board_radius + 1):
+            for y in range(-self.board_radius, self.board_radius + 1):
+                d = abs(x - target[0]) + abs(y - target[1])
+                if d > max_prism_distance:
+                    continue
+                height = prism_height_scale * max(0.5 ** d, min_prism_height)
+                prism = Prism(1, 1, height)
+                prism.set_color(GREY).set_opacity(0.6)
+                prism.move_to(np.array([x, y, 0.01]), IN)
+                prisms.add(prism)
+        prisms.sort(lambda p: abs(p[0] - target[0]) + abs(p[1] - target[1]))
+
+        max_fraction_distance = 20
+        prism_fractions = VGroup()
+        for prism in prisms:
+            d = int(round(abs(prism.get_x() - target[0]) + abs(prism.get_y() - target[1])))
+            if d > max_fraction_distance:
+                continue
+            fraction_size = max(10, 40 * 0.9 ** d)
+            fraction = Tex("1" if d == 0 else Rf"\frac{{1}}{{{2 ** d}}}", font_size=fraction_size)
+            fraction.move_to(prism.get_zenith() + 0.05 * OUT)
+            if prism.get_y() > target[1]:
+                fraction.apply_depth_test()
+            prism_fractions.add(fraction)
+        prism_fractions.set_z_index(10)
+
+        target_circle.apply_depth_test()
+        self.play(
+            FadeOut(half_weight_labels),
+            back_soldier.animate.set_opacity(0),
+            back_ghost.animate.set_opacity(0),
+            middle_soldier.animate.set_opacity(0),
+            other_holes.animate.set_opacity(1),
+            LaggedStart(*(GrowFromEdge(prism, IN) for prism in prisms), lag_ratio=0.01, run_time=2),
+            LaggedStart(*(FadeIn(fraction, shift=0.3 * IN) for fraction in prism_fractions), lag_ratio=0.01, run_time=2),
+            frame.animate(run_time=2).reorient(-10, 28, 0, (-0.24, 1.63, 1.71), 7.73),
+            FadeOut(target_circle, time_span=(1, 2))
+        )
+        self.wait()
+
+        # Go back to the example with 3 pegs
+        target_circle.deactivate_depth_test()
+        self.play(
+            FadeOut(prisms),
+            FadeOut(prism_fractions),
+            FadeIn(half_weight_labels),
+            back_soldier.animate.set_opacity(1),
+            back_ghost.animate.set_opacity(ghost_opacity),
+            middle_soldier.animate.set_opacity(ghost_opacity),
+            other_holes.animate.set_opacity(0.3),
+            frame.animate.reorient(-1, 45, 0, (-1.09, -0.17, 0.41), 5.37),
+            FadeIn(target_circle),
+            run_time=2
+        )
+        self.wait()
+
+        # Show the implied equation using the guess for the weights
+        eq_font_size = 48
+        eq_scale = eq_font_size / 40
+        peg_screen_point = self.to_fixed_frame(np.array([*lattice_points[1], 0]))
+        exponents = ["d", "d + 1", "d + 2"]
+        weight_points = list(reversed(lattice_points))
+
+        def get_algebra_tex(tex):
+            return Tex(tex, font_size=eq_font_size).set_backstroke(BLACK, 8).fix_in_frame().set_z_index(10)
+
+        def get_weight_labels(tex_template, label_exponents=exponents):
+            labels = VGroup()
+            for point, exponent in zip(weight_points, label_exponents):
+                label = Tex(tex_template.replace("EXP", exponent), font_size=20)
+                label.next_to(np.array([*point, 0]) + 0.12 * RIGHT, RIGHT, buff=0.05)
+                label.shift(0.03 * OUT)
+                labels.add(label)
+            return labels.set_z_index(10)
+
+        half_eq = get_algebra_tex(
+            R"\left(\frac{1}{2}\right)^{d} = \left(\frac{1}{2}\right)^{d + 1} + \left(\frac{1}{2}\right)^{d + 2}"
+        )
+        half_eq.move_to([peg_screen_point[0] + 1.7, peg_screen_point[1] + 2.0, 0], LEFT)
+        half_glyphs = half_eq.family_members_with_points()
+        assert len(half_glyphs) == 24, f"Expected 24 glyphs, found {len(half_glyphs)}"
+        half_terms = [VGroup(*half_glyphs[0:6]), VGroup(*half_glyphs[7:15]), VGroup(*half_glyphs[16:24])]
+        half_eq_sign, half_plus = half_glyphs[6], half_glyphs[15]
+        for term in half_terms:
+            term.set_z_index(10)
+
+        weight_copies = []
+        for label, term in zip(half_weight_labels, half_terms):
+            projected_label = label.copy()
+            projected_label.apply_function(self.to_fixed_frame)
+            label_glyphs = projected_label.family_members_with_points()
+            assert len(label_glyphs) == len(term), f"Expected {len(term)} glyphs, found {len(label_glyphs)}"
+            weight_copy = VGroup()
+            for label_glyph, term_glyph in zip(label_glyphs, term):
+                start_glyph = term_glyph.copy()
+                start_glyph.replace(label_glyph, stretch=True)
+                start_glyph.set_backstroke(BLACK, 0)
+                weight_copy.add(start_glyph)
+            weight_copies.append(weight_copy.set_z_index(10))
+
+        self.play(
+            *(ReplacementTransform(weight_copy, term, time_span=(0, 2)) for weight_copy, term in zip(weight_copies, half_terms)),
+            FadeIn(VGroup(half_eq_sign, half_plus).set_z_index(10), time_span=(1.5, 2.5)),
+            run_time=2.5
+        )
+        self.add(half_eq)
+        self.wait(2)
+
+        # It's not actually true
+        neq_slash = Line(0.18 * UP + 0.08 * RIGHT, 0.18 * DOWN + 0.08 * LEFT)
+        neq_slash.scale(eq_scale)
+        neq_slash.move_to(half_eq_sign).set_stroke(RED, 5).fix_in_frame().set_z_index(11)
+        self.play(ShowCreation(neq_slash))
+        self.wait()
+
+        # Swap the guess of 1/2 for an unknown x
+        x_eq = get_algebra_tex(R"x^{d} = x^{d + 1} + x^{d + 2}")
+        x_glyphs = self.get_sorted_glyphs(x_eq, 12)
+        x_eq.align_to(half_eq, LEFT)
+        x_eq.shift((half_eq_sign.get_y() - x_glyphs[2].get_y()) * UP)
+        x_terms = [VGroup(*x_glyphs[0:2]), VGroup(*x_glyphs[3:7]), VGroup(*x_glyphs[8:12])]
+        x_weight_labels = get_weight_labels("x^{EXP}")
+
+        half_label_glyphs = [self.get_sorted_glyphs(label) for label in half_weight_labels]
+        x_label_glyphs = [self.get_sorted_glyphs(label) for label in x_weight_labels]
+        self.play(
+            *(FadeOut(VGroup(*half_term[:5]).set_z_index(10)) for half_term in half_terms),
+            *(FadeOut(VGroup(*glyphs[:5]).set_z_index(10)) for glyphs in half_label_glyphs),
+            LaggedStart(*(FadeIn(x_term[0]) for x_term in x_terms), lag_ratio=0.3),
+            LaggedStart(*(FadeIn(glyphs[0]) for glyphs in x_label_glyphs), lag_ratio=0.3),
+            LaggedStart(
+                ReplacementTransform(VGroup(*half_terms[0][5:]).set_z_index(10), VGroup(*x_terms[0][1:]).set_z_index(10)),
+                ReplacementTransform(half_eq_sign, x_glyphs[2]),
+                ReplacementTransform(VGroup(*half_terms[1][5:]).set_z_index(10), VGroup(*x_terms[1][1:]).set_z_index(10)),
+                ReplacementTransform(half_plus, x_glyphs[7]),
+                ReplacementTransform(VGroup(*half_terms[2][5:]).set_z_index(10), VGroup(*x_terms[2][1:]).set_z_index(10)),
+                lag_ratio=0.1,
+            ),
+            LaggedStart(
+                *(
+                    ReplacementTransform(VGroup(*old[5:]).set_z_index(10), VGroup(*new[1:]).set_z_index(10))
+                    for old, new in zip(half_label_glyphs, x_label_glyphs)
+                ),
+                lag_ratio=0.1,
+            ),
+            FadeOut(neq_slash),
+            run_time=1.5
+        )
+        self.add(x_eq, x_weight_labels)
+        self.wait()
+
+        # Copy the equation down and divide through by x^d
+        x_eq2 = x_eq.copy().shift(DOWN * 0.9)
+        self.play(TransformFromCopy(x_eq, x_eq2))
+        self.wait()
+
+        x2_glyphs = self.get_sorted_glyphs(x_eq2, 12)
+        numerators = [VGroup(*x2_glyphs[0:2]), VGroup(*x2_glyphs[3:7]), VGroup(*x2_glyphs[8:12])]
+        for numerator in numerators:
+            numerator.set_z_index(10)
+        x2_eq_sign, x2_plus = x2_glyphs[2], x2_glyphs[7]
+        axis_y = x2_eq_sign.get_y()
+        bar_y = x2_glyphs[0].get_bottom()[1] - 0.1
+
+        fraction_bars = VGroup()
+        denominators = VGroup()
+        for numerator in numerators:
+            denominator = get_algebra_tex("x^{d}")
+            bar = Line(LEFT, RIGHT).set_width(max(numerator.get_width(), denominator.get_width()) + 0.1)
+            bar.move_to([numerator.get_x(), bar_y, 0])
+            bar.set_stroke(WHITE, 2.5).fix_in_frame().set_z_index(10)
+            denominator.next_to(bar, DOWN, buff=0.1)
+            fraction_bars.add(bar)
+            denominators.add(denominator)
+
+        self.play(
+            LaggedStart(*(GrowFromCenter(bar) for bar in fraction_bars), lag_ratio=0.25),
+            LaggedStart(*(Write(denominator, stroke_color=WHITE) for denominator in denominators), lag_ratio=0.25)
+        )
+        self.wait()
+
+        # Simplify to 1 = x + x^2
+        simple_eq = get_algebra_tex(R"1 = x + x^{2}")
+        simple_glyphs = self.get_sorted_glyphs(simple_eq, 6)
+        simple_eq.align_to(x_eq2, LEFT)
+        simple_eq.shift((axis_y - simple_glyphs[1].get_y()) * UP)
+
+        one_glyph = simple_glyphs[0].copy()
+        one_glyph.align_to(numerators[0][0], DOWN).set_x(numerators[0].get_x())
+        one_glyph_copy = one_glyph.copy()
+        squared_position = numerators[2][0].get_center() + (simple_glyphs[5].get_center() - simple_glyphs[4].get_center())
+        self.play(
+            LaggedStart(
+                AnimationGroup(
+                    FadeOut(VGroup(fraction_bars[0], denominators[0])),
+                    ReplacementTransform(numerators[0][0], one_glyph),
+                    ReplacementTransform(numerators[0][1], one_glyph_copy),
+                ),
+                AnimationGroup(
+                    FadeOut(VGroup(fraction_bars[1], denominators[1])),
+                    FadeOut(numerators[1][1:]),
+                ),
+                AnimationGroup(
+                    FadeOut(VGroup(fraction_bars[2], denominators[2])),
+                    FadeOut(numerators[2][1:3]),
+                    numerators[2][3].animate.move_to(squared_position),
+                ),
+                lag_ratio=0.2,
+            ),
+            run_time=1.5
+        )
+        self.remove(one_glyph_copy)
+        self.wait(0.3)
+        self.play(
+            ReplacementTransform(one_glyph, simple_glyphs[0]),
+            ReplacementTransform(x2_eq_sign, simple_glyphs[1]),
+            ReplacementTransform(numerators[1][0], simple_glyphs[2]),
+            ReplacementTransform(x2_plus, simple_glyphs[3]),
+            ReplacementTransform(numerators[2][0], simple_glyphs[4]),
+            ReplacementTransform(numerators[2][3], simple_glyphs[5]),
+        )
+        self.add(simple_eq)
+        self.wait()
+
+        # Hop everything over to get a quadratic
+        quadratic = get_algebra_tex(R"x^{2} + x - 1 = 0")
+        quad_glyphs = self.get_sorted_glyphs(quadratic, 8)
+        quadratic.align_to(simple_eq, LEFT)
+        quadratic.shift((axis_y - 0.9 - quad_glyphs[6].get_y()) * UP)
+
+        self.play(
+            TransformFromCopy(
+                VGroup(simple_glyphs[4], simple_glyphs[5], simple_glyphs[3], simple_glyphs[2]).set_z_index(10),
+                VGroup(*quad_glyphs[0:4]).set_z_index(10),
+                path_arc=PI * 0.3,
+            ),
+            TransformFromCopy(simple_glyphs[0], quad_glyphs[5]),
+            TransformFromCopy(simple_glyphs[1], quad_glyphs[6]),
+            FadeIn(quad_glyphs[4]),
+            FadeIn(quad_glyphs[7]),
+            run_time=1.5
+        )
+        self.add(quadratic)
+        self.wait()
+
+        # Solve the quadratic
+        solution = get_algebra_tex(R"x = \frac{-1 + \sqrt{5}}{2} = \frac{1}{\varphi}")
+        solution.next_to(quadratic, DOWN, buff=0.7).align_to(quadratic, LEFT)
+        solution_glyphs = self.get_sorted_glyphs(solution)
+        positive_root = VGroup(*solution_glyphs[:-4]).set_z_index(10).set_backstroke(BLACK, 8)
+        golden_ratio = VGroup(*solution_glyphs[-4:]).set_z_index(10).set_backstroke(BLACK, 8)
+        other_root = get_algebra_tex(R"\text{or} \ \frac{-1 - \sqrt{5}}{2}")
+        other_root.next_to(positive_root, RIGHT, buff=0.35)
+
+        self.play(
+            Write(positive_root, stroke_color=WHITE, run_time=1.5),
+            Write(other_root, stroke_color=WHITE, time_span=(1, 2.5)),
+        )
+        self.wait()
+
+        # Keep the positive root and recognize 1 / phi
+        self.play(FadeOut(other_root))
+        self.play(Write(golden_ratio))
+        self.add(solution)
+        self.wait(2)
+
+        # Rewrite the weights in terms of phi
+        inv_phi_weight_labels = get_weight_labels(R"\left(\tfrac{1}{\varphi}\right)^{EXP}")
+        x_label_glyphs = [self.get_sorted_glyphs(label) for label in x_weight_labels]
+        inv_phi_label_glyphs = [self.get_sorted_glyphs(label) for label in inv_phi_weight_labels]
+        self.play(
+            FadeOut(VGroup(x_eq, simple_eq, quadratic, solution)),
+            *(FadeOut(glyphs[0]) for glyphs in x_label_glyphs),
+            LaggedStart(*(FadeIn(VGroup(*glyphs[:5]).set_z_index(10)) for glyphs in inv_phi_label_glyphs), lag_ratio=0.3, time_span=(0.35, 1.3)),
+            LaggedStart(
+                *(
+                    ReplacementTransform(VGroup(*old[1:]).set_z_index(10), VGroup(*new[5:]).set_z_index(10))
+                    for old, new in zip(x_label_glyphs, inv_phi_label_glyphs)
+                ),
+                lag_ratio=0.1,
+            ),
+            run_time=1.5
+        )
+        self.add(inv_phi_weight_labels)
+        self.wait()
+
+        phi_weight_labels = get_weight_labels(
+            R"\varphi^{-EXP}", [exponent if exponent == "d" else f"({exponent})" for exponent in exponents]
+        )
+        phi_anims = []
+        for old_label, new_label in zip(inv_phi_weight_labels, phi_weight_labels):
+            old_glyphs = self.get_sorted_glyphs(old_label)
+            new_glyphs = self.get_sorted_glyphs(new_label)
+            inner_glyphs = old_glyphs[1:4]
+            phi_glyph = min(inner_glyphs, key=lambda m: m.get_y())
+            dropped = [old_glyphs[0], old_glyphs[4], *(m for m in inner_glyphs if m is not phi_glyph)]
+            old_exponent = old_glyphs[5:]
+            if len(old_exponent) == 1:
+                new_exponent = new_glyphs[2:3]
+                new_parens = []
+            else:
+                new_exponent = new_glyphs[3:3 + len(old_exponent)]
+                new_parens = [new_glyphs[2], new_glyphs[-1]]
+
+            start_phi = new_glyphs[0].copy()
+            start_phi.replace(phi_glyph, stretch=True)
+            self.remove(phi_glyph)
+            self.add(start_phi)
+
+            phi_anims += [
+                FadeOut(VGroup(*dropped).set_z_index(10)),
+                ReplacementTransform(start_phi, new_glyphs[0]),
+                ReplacementTransform(VGroup(*old_exponent).set_z_index(10), VGroup(*new_exponent).set_z_index(10)),
+                FadeIn(new_glyphs[1], shift=0.1 * RIGHT),
+                *(FadeIn(paren) for paren in new_parens),
+            ]
+        self.play(*phi_anims, run_time=1.5)
+        self.add(phi_weight_labels)
+        self.wait(2)
+
+        # Show the weights across the whole board
+        phi = (1 + math.sqrt(5)) / 2
+        weight_prism_opacity = 0.6
+
+        def get_weight_prism(point, amount=1):
+            d = abs(point[0] - target[0]) + abs(point[1] - target[1])
+            prism = Prism(1, 1, max(amount * prism_height_scale * max(phi ** -d, min_prism_height), 1e-4))
+            prism.set_color(GREY).set_opacity(amount * weight_prism_opacity)
+            prism.move_to(np.array([point[0], point[1], 0.01]), IN)
+            return prism
+
+        def morph_weight_prism(prism, point, grow, start_time, end_time, total_time):
+            def update(mob, alpha):
+                sub_alpha = smooth(clip((alpha * total_time - start_time) / (end_time - start_time), 0, 1))
+                mob.become(get_weight_prism(point, sub_alpha if grow else 1 - sub_alpha))
+
+            return ClippedUpdate(prism, update, run_time=total_time, rate_func=linear)
+
+        prism_at = {
+            (x, y): get_weight_prism((x, y))
+            for x in range(-self.board_radius, self.board_radius + 1)
+            for y in range(-self.board_radius, self.board_radius + 1)
+        }
+        phi_prisms = Group(*prism_at.values())
+        phi_prisms.sort(lambda p: abs(p[0] - target[0]) + abs(p[1] - target[1]))
+
+        top_label_at = {}
+        for point, prism in prism_at.items():
+            d = abs(point[0] - target[0]) + abs(point[1] - target[1])
+            if d > max_fraction_distance:
+                continue
+            top_label = Tex(f"\\varphi^{{{-d}}}", font_size=max(10, 40 * 0.9 ** d))
+            top_label.move_to(prism.get_zenith() + 0.05 * OUT)
+            top_label_at[point] = top_label
+        top_labels = VGroup(*top_label_at.values()).set_z_index(10)
+        lattice_top_labels = [top_label_at[point] for point in weight_points]
+        other_top_labels = VGroup(*(label for point, label in top_label_at.items() if point not in weight_points))
+        other_top_labels.sort(lambda p: abs(p[0] - target[0]) + abs(p[1] - target[1]))
+
+        target_circle.apply_depth_test()
+        self.play(
+            frame.animate.reorient(0, 33, 0, (-0.02, -0.80, 0.88), 11.04),
+            *(ReplacementTransform(old, new) for old, new in zip(phi_weight_labels, lattice_top_labels)),
+            LaggedStart(*(GrowFromEdge(prism, IN) for prism in phi_prisms), lag_ratio=0.01),
+            LaggedStart(*(FadeIn(label, shift=0.3 * IN) for label in other_top_labels), lag_ratio=0.01),
+            other_soldiers.animate.set_opacity(1),
+            back_ghost.animate.set_opacity(1),
+            middle_soldier.animate.set_color(GREY_B).set_opacity(1),
+            FadeOut(back_soldier),
+            other_holes.animate.set_opacity(1),
+            row_rects.animate.set_opacity(1),
+            FadeOut(target_circle, time_span=(1, 2)),
+            run_time=3
+        )
+        soldiers.remove(back_soldier)
+        soldiers.add(back_ghost)
+        soldier_at.pop(lattice_points[2])
+        soldier_at[lattice_points[0]] = back_ghost
+        soldier_at[lattice_points[1]] = middle_soldier
+        self.wait()
+        empty_points = [point for point in prism_at if point not in soldier_at]
+        target_circle.deactivate_depth_test()
+        self.play(
+            FadeOut(top_labels),
+            FadeOut(Group(*(prism_at.pop(point) for point in empty_points))),
+            FadeIn(target_circle),
+        )
+
+        # Hop toward the target as the weights update
+        self.set_camera_target_position(-74, 52, 0, (-2.41, -0.06, -0.64), 9.80, drift_time=10)
+        hop_jumps = self.plan_jumps(n_jumps=14, seed=3) + [
+            ((2, -5), (1, -5), (0, -5)),
+            ((0, -6), (0, -5), (0, -4)),
+            ((0, -4), (0, -3), (0, -2)),
+            ((-1, -3), (-1, -2), (-1, -1)),
+            ((0, -2), (0, -1), (0, 0)),
+            ((-2, -1), (-1, -1), (0, -1)),
+            ((0, -1), (0, 0), (0, 1)),
+            ((0, 1), (0, 2), (0, 3)),
+        ]
+        hop_jumps += self.plan_jumps(n_jumps=10, seed=4, initial_jumps=hop_jumps)
+        for index, (start, over, end) in enumerate(hop_jumps):
+            jumper = soldier_at.pop(start)
+            jumped = soldier_at.pop(over)
+            soldier_at[end] = jumper
+            start_prism = prism_at.pop(start)
+            over_prism = prism_at.pop(over)
+            end_prism = get_weight_prism(end, 0)
+            prism_at[end] = end_prism
+            jump_time = 10 / len(hop_jumps)
+            self.play(
+                self.arc_soldier_jump(jumper, jumped, run_time=jump_time, time_traced=jump_time),
+                Succession(
+                    jumped.animate.set_color(RED),
+                    FadeOut(jumped),
+                    run_time=jump_time
+                ),
+                morph_weight_prism(start_prism, start, False, 0, 0.5 * jump_time, jump_time),
+                morph_weight_prism(over_prism, over, False, 0.5 * jump_time, jump_time, jump_time),
+                morph_weight_prism(end_prism, end, True, 0.6 * jump_time, jump_time, jump_time),
+            )
+            self.remove(start_prism, over_prism)
+        self.wait()
+
+    def lift_soldier_to(self, soldier, spot, lift_height=0.8, run_time=1):
+        start = soldier.get_center().copy()
+        end = np.array([spot[0], spot[1], start[2]])
+
+        def update(mob, alpha):
+            mob.move_to(interpolate(start, end, alpha) + lift_height * np.sin(PI * alpha) * OUT)
+
+        return ClippedUpdate(soldier, update, run_time=run_time)
+
+    def get_forward_arrows(
+        self, start_y, xs, length=4.5, thickness=20, max_opacity=0.35,
+        grow_time=1.5, hold_time=1.2, fade_time=2.2
+    ):
+        starts = [np.array([x, start_y, 0.02]) for x in xs]
+        forward_arrows = VGroup(*(VMobject() for _ in starts))
+        elapsed = 0.0
+
+        def update_arrows(arrows, dt):
+            nonlocal elapsed
+            elapsed += dt
+            grow = smooth(min(elapsed / grow_time, 1))
+            fade = clip((elapsed - grow_time - hold_time) / fade_time, 0, 1)
+            for arrow, start in zip(arrows, starts):
+                new_arrow = Arrow(start, start + max(grow, 0.01) * length * UP, buff=0, thickness=thickness)
+                new_arrow.set_fill(YELLOW, max_opacity * (1 - fade)).set_stroke(width=0)
+                arrow.become(new_arrow)
+            if fade >= 1:
+                arrows.remove_updater(update_arrows)
+
+        forward_arrows.add_updater(update_arrows)
+        return forward_arrows
+
+    def get_row_rectangles(
+        self, background, max_opacity=1, fade_in_time=4, rect_fade_time=1,
+        visible_rows=12, steep_rows=5
+    ):
+        n_rows = self.board_radius + 1
+        rects = VGroup()
+        for row in range(n_rows):
+            steep = 1 - np.exp(-row / steep_rows)
+            linear = row / max(n_rows - 1, 1)
+            alpha = 0.75 * steep + 0.25 * linear
+            rect = Rectangle(width=background.get_width(), height=1)
+            rect.move_to([background.get_x(), row, 0.003])
+            rect.set_fill(interpolate_color(TEAL_E, TEAL_A, alpha), 0)
+            rect.set_stroke(BLACK, 1, 0)
+            rects.add(rect)
+        rects.set_z_index(-1)
+        rects.apply_depth_test()
+        rects.max_opacity = max_opacity
+
+        lag = (fade_in_time - rect_fade_time) / max(min(n_rows, visible_rows) - 1, 1)
+        elapsed = 0.0
+
+        def update_rects(group, dt):
+            nonlocal elapsed
+            elapsed += dt
+            for row, rect in enumerate(group):
+                opacity = max_opacity * smooth(clip((elapsed - min(row, visible_rows) * lag) / rect_fade_time, 0, 1))
+                rect.set_fill(opacity=opacity)
+                rect.set_stroke(opacity=opacity)
+            if elapsed > fade_in_time + rect_fade_time:
+                group.remove_updater(update_rects)
+
+        rects.add_updater(update_rects)
+        return rects
+
+    def plan_jumps(self, n_jumps=20, seed=1, target=(0, 4), noise=0.02, initial_jumps=()):
         rng = random.Random(seed)
         radius = self.board_radius
         sigma = (math.sqrt(5) - 1) / 2
         occupied = {(x, y) for x in range(-radius, radius + 1) for y in range(-radius, 0)}
+        for start, over, end in initial_jumps:
+            occupied -= {start, over}
+            occupied.add(end)
 
         def weight(point):
             return sigma ** (abs(point[0] - target[0]) + abs(point[1] - target[1]))
@@ -138,6 +861,12 @@ class Soldiers(InteractiveScene):
         view_point = frame.to_fixed_frame_point(point)
         depth_factor = 1 - view_point[2] * frame.get_scale() / frame.get_focal_distance()
         return np.array([view_point[0] / depth_factor, view_point[1] / depth_factor, 0])
+
+    def get_sorted_glyphs(self, tex, count=None):
+        glyphs = sorted(tex.family_members_with_points(), key=lambda m: m.get_x())
+        if count is not None:
+            assert len(glyphs) == count, f"Expected {count} glyphs, found {len(glyphs)}"
+        return glyphs
 
     def lagged_by_distance(self, mobjects, func, run_time=1.0, item_time=0.3, visible_radius=17):
         visible_radius = min(visible_radius, math.sqrt(2) * self.board_radius)
@@ -222,12 +951,22 @@ class Soldiers(InteractiveScene):
         )
         holes.set_fill(BLACK, 1)
         for hole in holes:
-            hole.set_stroke(BLUE_B if hole.get_y() < 0 else BLUE_E, 2)
+            hole.set_stroke(BLUE_D if hole.get_y() < 0 else BLUE_B, 2)
         holes.sort(lambda p: get_norm(p[:2]))
         holes.shift(0.005 * OUT)
         background = SurroundingRectangle(holes, buff=0.5)
         background.set_fill(GREY_D, 0.5).set_stroke(WHITE, 1)
+        background.set_z_index(-2)
         return background, holes
+
+    def get_archery_target(self, inner_radius=0.13, outer_radius=0.3):
+        colors = ["#F7D117", "#E8262B", "#2EA3DD", "#151515", "#F2F2F2"]
+        ring_width = (outer_radius - inner_radius) / len(colors)
+        rings = VGroup()
+        for index, color in enumerate(colors):
+            r0 = inner_radius + index * ring_width
+            rings.add(Annulus(inner_radius=r0, outer_radius=r0 + ring_width, fill_color=color, fill_opacity=1, stroke_width=0))
+        return rings
 
     def get_soldier(self, x, y, ball_radius=0.15, base_radius=0.07, base_height=0.25):
         top = Sphere(radius=ball_radius, resolution=(15, 8))
@@ -298,7 +1037,3 @@ class Soldiers(InteractiveScene):
             if t >= 1.0:
                 f.remove_updater(update_camera)
         frame.add_updater(update_camera)
-
-
-class SoldiersTest(Soldiers):
-    board_radius = 10
