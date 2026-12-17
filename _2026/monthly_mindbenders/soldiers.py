@@ -663,6 +663,7 @@ class Soldiers(InteractiveScene):
             prism = Prism(1, 1, max(amount * prism_height_scale * max(phi ** -d, min_prism_height), 1e-4))
             prism.set_color(GREY).set_opacity(amount * weight_prism_opacity)
             prism.move_to(np.array([point[0], point[1], 0.01]), IN)
+            prism.set_z_index(7)
             return prism
 
         def morph_weight_prism(prism, point, grow, start_time, end_time, total_time):
@@ -723,7 +724,7 @@ class Soldiers(InteractiveScene):
         )
 
         # Hop toward the target as the weights update
-        self.set_camera_target_position(-74, 52, 0, (-2.41, -0.06, -0.64), 9.80, drift_time=10)
+        self.set_camera_target_position(-150, 63, 0, (-1.97, 0.15, -0.15), 8.79, drift_time=11.5, rotate=True)
         hop_jumps = self.plan_jumps(n_jumps=14, seed=3) + [
             ((2, -5), (1, -5), (0, -5)),
             ((0, -6), (0, -5), (0, -4)),
@@ -735,27 +736,352 @@ class Soldiers(InteractiveScene):
             ((0, 1), (0, 2), (0, 3)),
         ]
         hop_jumps += self.plan_jumps(n_jumps=10, seed=4, initial_jumps=hop_jumps)
-        for index, (start, over, end) in enumerate(hop_jumps):
-            jumper = soldier_at.pop(start)
-            jumped = soldier_at.pop(over)
-            soldier_at[end] = jumper
-            start_prism = prism_at.pop(start)
-            over_prism = prism_at.pop(over)
-            end_prism = get_weight_prism(end, 0)
-            prism_at[end] = end_prism
-            jump_time = 10 / len(hop_jumps)
-            self.play(
-                self.arc_soldier_jump(jumper, jumped, run_time=jump_time, time_traced=jump_time),
-                Succession(
-                    jumped.animate.set_color(RED),
-                    FadeOut(jumped),
-                    run_time=jump_time
+
+        def play_hops(jumps, total_time, on_jump=None):
+            jump_time = total_time / len(jumps)
+            for start, over, end in jumps:
+                jumper = soldier_at.pop(start)
+                jumped = soldier_at.pop(over)
+                soldier_at[end] = jumper
+                start_prism = prism_at.pop(start)
+                over_prism = prism_at.pop(over)
+                end_prism = get_weight_prism(end, 0)
+                prism_at[end] = end_prism
+                self.play(
+                    self.arc_soldier_jump(jumper, jumped, run_time=jump_time, time_traced=jump_time),
+                    Succession(
+                        jumped.animate.set_color(RED),
+                        FadeOut(jumped),
+                        run_time=jump_time
+                    ),
+                    morph_weight_prism(start_prism, start, False, 0, 0.5 * jump_time, jump_time),
+                    morph_weight_prism(over_prism, over, False, 0.5 * jump_time, jump_time, jump_time),
+                    morph_weight_prism(end_prism, end, True, 0.6 * jump_time, jump_time, jump_time),
+                )
+                self.remove(start_prism, over_prism)
+                if on_jump is not None:
+                    on_jump(start, over, end)
+
+        play_hops(hop_jumps, 10)
+        self.set_camera_target_position(-24, 59, 0, (-0.28, 0.31, -2.10), 11.75, drift_time=11, rotate=True)
+        extra_jumps = self.plan_jumps(n_jumps=len(hop_jumps), seed=5, initial_jumps=hop_jumps)
+        play_hops(extra_jumps, 10)
+        self.wait()
+
+        # Reset the board, with the prisms following the pegs
+        lower_spots = [
+            (x, y)
+            for x in range(-self.board_radius, self.board_radius + 1)
+            for y in range(-self.board_radius, 0)
+        ]
+        empty_spots = [spot for spot in lower_spots if spot not in soldier_at]
+        upper_positions = sorted((pos for pos in soldier_at if pos[1] >= 0), key=lambda p: p[0])
+
+        reset_items = []
+        vacated_prisms = []
+        for pos in upper_positions:
+            soldier = soldier_at.pop(pos)
+            spot = min(empty_spots, key=lambda e: (e[0] - pos[0]) ** 2 + (e[1] - pos[1]) ** 2)
+            empty_spots.remove(spot)
+            soldier_at[spot] = soldier
+            old_prism = prism_at.pop(pos)
+            new_prism = get_weight_prism(spot, 0)
+            prism_at[spot] = new_prism
+            vacated_prisms.append(old_prism)
+            reset_items.append((spot[0], AnimationGroup(
+                self.lift_soldier_to(soldier, spot),
+                morph_weight_prism(old_prism, pos, False, 0, 1, 1),
+                morph_weight_prism(new_prism, spot, True, 0, 1, 1),
+            )))
+
+        def drop_in(soldier, max_opacity=1, drop_height=0.5, grow_fraction=0):
+            soldier.save_state()
+            soldier.shift(drop_height * OUT).set_opacity(0).scale(1e-3)
+
+            def update(mob, alpha):
+                mob.restore()
+                mob.shift((1 - alpha) * drop_height * OUT)
+                mob.set_opacity(alpha * max_opacity)
+                if alpha <= 0:
+                    mob.scale(1e-3)
+                elif alpha < grow_fraction:
+                    mob.scale(max(smooth(alpha / grow_fraction), 1e-3))
+
+            return ClippedUpdate(soldier, update, run_time=1)
+
+        for spot in empty_spots:
+            new_soldier = self.get_soldier(*spot).set_z_index(5)
+            soldiers.add(new_soldier)
+            soldier_at[spot] = new_soldier
+            new_prism = get_weight_prism(spot, 0)
+            prism_at[spot] = new_prism
+            reset_items.append((spot[0], AnimationGroup(
+                drop_in(new_soldier),
+                morph_weight_prism(new_prism, spot, True, 0, 1, 1),
+            )))
+
+        reset_items.sort(key=lambda item: item[0])
+        self.set_camera_target_position(0, 34, 0, (0, -2.11, 0), 11.04, drift_time=2)
+        self.play(
+            LaggedStart(*(anim for _, anim in reset_items), lag_ratio=0.08),
+            run_time=2
+        )
+        self.remove(*vacated_prisms)
+        self.wait()
+
+        # Snap the target up row by row and track the total weight
+        weight_label = Text("Total weight:", font_size=48)
+        weight_label.set_backstroke(BLACK, 10)
+        weight_label.to_corner(UL).fix_in_frame().set_z_index(10)
+        weight_value = VMobject()
+
+        for index, row in enumerate(range(0, 5)):
+            target[:] = [0, row, 0]
+            target_circle.move_to(target + 0.02 * OUT)
+            for point in list(prism_at):
+                self.remove(prism_at[point])
+                prism_at[point] = get_weight_prism(point)
+                self.add(prism_at[point])
+            total_weight = sum(phi ** -(abs(x - target[0]) + abs(y - target[1])) for x, y in soldier_at)
+            if row == 4:
+                total_weight = 1
+            new_value = Text(f"{total_weight:.2f}", font_size=48)
+            new_value.set_backstroke(BLACK, 10)
+            new_value.next_to(weight_label, RIGHT, buff=0.2).align_to(weight_label[0], DOWN)
+            new_value.fix_in_frame().set_z_index(10)
+            self.remove(weight_value)
+            weight_value = new_value
+            self.add(weight_label, weight_value)
+            self.wait(0.5)
+        self.wait()
+
+        # Trade the whole army for a single soldier on the target
+        target_point = (int(target[0]), int(target[1]))
+        sinking_soldiers = list(soldier_at.values())
+        sinking_prisms = [(point, prism_at[point]) for point in soldier_at]
+        target_soldier = self.get_soldier(*target_point).set_z_index(5)
+        target_prism = get_weight_prism(target_point, 0)
+        target_label = Tex("1", font_size=55).set_backstroke(BLACK, 3)
+        target_label.move_to(get_weight_prism(target_point).get_zenith() + 0.05 * OUT)
+        target_label.set_z_index(10)
+
+        dummy_rng = random.Random(7)
+        dummy_spots = []
+        candidate_spots = [
+            (x, y)
+            for x in range(-self.board_radius, self.board_radius + 1)
+            for y in range(-self.board_radius, 4)
+        ]
+        dummy_count = round(len(candidate_spots) * 15 / (13 * 6))
+        dummy_rng.shuffle(candidate_spots)
+        for spot in candidate_spots:
+            if len(dummy_spots) >= dummy_count:
+                break
+            if all(abs(spot[0] - other[0]) + abs(spot[1] - other[1]) >= 2 for other in [*dummy_spots, target_point]):
+                dummy_spots.append(spot)
+        dummy_soldiers = [self.get_soldier(*spot).set_z_index(5) for spot in dummy_spots]
+        for dummy in dummy_soldiers:
+            for part in dummy.get_family():
+                part.deactivate_depth_test()
+
+        self.set_camera_target_position(0, 33, 0, (-0.02, 0.02, 1.44), 9.49, drift_time=2)
+        self.play(
+            *(soldier.animate.shift(0.3 * IN).set_opacity(0) for soldier in sinking_soldiers),
+            *(morph_weight_prism(prism, point, False, 0, 1, 1) for point, prism in sinking_prisms),
+            drop_in(target_soldier),
+            morph_weight_prism(target_prism, target_point, True, 0, 1, 1),
+            FadeIn(target_label, shift=0.3 * IN),
+            *(drop_in(dummy, max_opacity=0.5, grow_fraction=0.3) for dummy in dummy_soldiers),
+            run_time=2
+        )
+        self.remove(*sinking_soldiers, *(prism for _, prism in sinking_prisms))
+        soldier_at.clear()
+        prism_at.clear()
+        soldier_at[target_point] = target_soldier
+        prism_at[target_point] = target_prism
+        self.wait(2)
+
+        # Swing around to show that none of the other soldiers could be left
+        target_label_base = target_label.copy()
+
+        def face_camera_in_plane(label):
+            screen_up = frame.get_inverse_camera_rotation_matrix().T @ UP
+            angle = math.atan2(screen_up[1], screen_up[0]) - PI / 2
+            label.become(target_label_base.copy().rotate(angle, OUT))
+
+        target_label.add_updater(face_camera_in_plane)
+        self.play(
+            frame.animate.reorient(165, 62, 0, (1.48, 0.48, -0.03), 6.94),
+            run_time=2
+        )
+
+        # Fade out the phantom soldiers
+        dummy_soldiers.sort(key=lambda dummy: -dummy.get_y())
+        self.play(
+            LaggedStart(*(FadeOut(dummy) for dummy in dummy_soldiers), lag_ratio=0.07),
+            run_time=1.5
+        )
+        self.wait(2)
+
+        # Pull back and bring back the soldiers in the back rows
+        back_rows = sorted({spot[1] for spot in lower_spots if spot[1] <= -8}, reverse=True)
+        back_row_groups = []
+        for row in back_rows:
+            row_soldiers = []
+            for spot in lower_spots:
+                if spot[1] == row:
+                    new_soldier = self.get_soldier(*spot).set_z_index(5)
+                    soldier_at[spot] = new_soldier
+                    row_soldiers.append(new_soldier)
+            back_row_groups.append(row_soldiers)
+
+        self.play(
+            frame.animate(run_time=2).reorient(166, 63, 0, (2.88, -1.94, 3.98), 1.91),
+            LaggedStart(
+                *(
+                    AnimationGroup(*(drop_in(soldier, drop_height=0) for soldier in row_soldiers))
+                    for row_soldiers in back_row_groups
                 ),
-                morph_weight_prism(start_prism, start, False, 0, 0.5 * jump_time, jump_time),
-                morph_weight_prism(over_prism, over, False, 0.5 * jump_time, jump_time, jump_time),
-                morph_weight_prism(end_prism, end, True, 0.6 * jump_time, jump_time, jump_time),
+                lag_ratio=0.1,
+                time_span=(0.3, 2.5)
             )
-            self.remove(start_prism, over_prism)
+        )
+        self.wait()
+
+        # Bring the army back
+        reset_items = []
+        for spot in lower_spots:
+            new_prism = get_weight_prism(spot, 0)
+            prism_at[spot] = new_prism
+            if spot in soldier_at:
+                reset_items.append((spot[0], morph_weight_prism(new_prism, spot, True, 0, 1, 1)))
+                continue
+            new_soldier = self.get_soldier(*spot).set_z_index(5)
+            soldier_at[spot] = new_soldier
+            reset_items.append((spot[0], AnimationGroup(
+                drop_in(new_soldier),
+                morph_weight_prism(new_prism, spot, True, 0, 1, 1),
+            )))
+        reset_items.sort(key=lambda item: item[0])
+        soldier_at.pop(target_point)
+        prism_at.pop(target_point)
+
+        self.set_camera_target_position(0, 34, 0, (0, -2.11, 0), 11.04, drift_time=2.2, rotate=True)
+        self.play(
+            LaggedStart(*(anim for _, anim in reset_items), lag_ratio=0.08),
+            target_soldier.animate.shift(0.3 * IN).set_opacity(0),
+            morph_weight_prism(target_prism, target_point, False, 0, 1, 1),
+            FadeOut(target_label),
+            run_time=2
+        )
+        self.remove(target_soldier, target_prism)
+        self.wait()
+
+        # Replay the experiment, rapidfire
+        self.set_camera_target_position(0, 33, 0, (-0.01, -0.70, 0.95), 9.84, drift_time=6)
+        replay_jumps = self.plan_jumps(n_jumps=15, seed=6)
+        play_hops(replay_jumps, 6)
+        self.wait()
+
+        # Zoom in on a sideways jump that makes no progress
+        total_weight = [1.0]
+
+        def get_weight_value(total):
+            new_value = Text(f"{total:.2f}", font_size=48)
+            new_value.set_backstroke(BLACK, 10)
+            new_value.next_to(weight_label, RIGHT, buff=0.2).align_to(weight_label[0], DOWN)
+            return new_value.fix_in_frame().set_z_index(10)
+
+        def lose_weight(start, over, end):
+            total_weight[0] += sum(
+                sign * phi ** -(abs(point[0] - target[0]) + abs(point[1] - target[1]))
+                for sign, point in [(-1, start), (-1, over), (1, end)]
+            )
+
+        def drop_weight_value(start, over, end):
+            lose_weight(start, over, end)
+            weight_value.become(get_weight_value(total_weight[0]))
+
+        self.play(frame.animate.reorient(0, 54, 0, (0.45, -0.58, 1.19), 3.57), run_time=2)
+        for i, jump in enumerate([((1, 1), (0, 1), (-1, 1)), ((-1, 1), (-1, 0), (-1, -1))]):
+            if i == 1:
+                self.set_camera_target_position(0, 55, 0, (-0.58, -0.80, 0.89), 3.57, drift_time=1)
+            play_hops([jump], 1.5)
+            drop_weight_value(*jump)
+            self.wait()
+
+        # Zoom back out for a flurry of hops that make no progress
+        losing_jumps = self.plan_losing_jumps(set(soldier_at), n_jumps=25, target=(int(target[0]), int(target[1])))
+        self.set_camera_target_position(0, 33, 0, (-0.04, -3.06, -0.64), 11.04, drift_time=3)
+        self.wait(1)
+        play_hops(losing_jumps, 10, on_jump=drop_weight_value)
+        self.wait()
+
+        # Reset the soldiers and clear away the weights
+        empty_spots = [spot for spot in lower_spots if spot not in soldier_at]
+        upper_positions = sorted((pos for pos in soldier_at if pos[1] >= 0), key=lambda p: p[0])
+        reset_items = []
+        for pos in upper_positions:
+            soldier = soldier_at.pop(pos)
+            spot = min(empty_spots, key=lambda e: (e[0] - pos[0]) ** 2 + (e[1] - pos[1]) ** 2)
+            empty_spots.remove(spot)
+            soldier_at[spot] = soldier
+            reset_items.append((spot[0], self.lift_soldier_to(soldier, spot)))
+        for spot in empty_spots:
+            new_soldier = self.get_soldier(*spot).set_z_index(5)
+            soldier_at[spot] = new_soldier
+            reset_items.append((spot[0], drop_in(new_soldier)))
+        reset_items.sort(key=lambda item: item[0])
+        old_prisms = list(prism_at.values())
+        prism_at.clear()
+
+        self.play(
+            self.frame.animate.reorient(0, 34, 0, (0, -2.11, 0), 11.04),
+            LaggedStart(*(anim for _, anim in reset_items), lag_ratio=0.08),
+            FadeOut(Group(*old_prisms)),
+            FadeOut(VGroup(weight_label, weight_value)),
+            run_time=2
+        )
+        self.remove(*old_prisms)
+        self.wait()
+
+        # Slide the target left, then right, then back, with the camera following
+        snap_time = 0.2
+        target_legs = [list(range(-1, -6, -1)), list(range(-4, 8)), list(range(6, -1, -1))]
+        for leg in target_legs:
+            def snap_target(mob, alpha, leg=leg):
+                target[:] = [leg[min(int(alpha * len(leg)), len(leg) - 1)], 4, 0]
+                mob.move_to(target + 0.02 * OUT)
+
+            self.play(
+                ClippedUpdate(target_circle, snap_target, rate_func=linear),
+                frame.animate.set_x(leg[-1]),
+                run_time=snap_time * len(leg)
+            )
+        self.wait(1)
+
+        # Fade the target column's weights back in, front to back
+        for spot in soldier_at:
+            prism_at[spot] = get_weight_prism(spot)
+        column_spots = sorted((spot for spot in prism_at if spot[0] == target[0]), key=lambda spot: -spot[1])
+        self.play(
+            self.frame.animate.reorient(0, 53, 0, (0.05, -2.15, 0.07), 8.43),
+            LaggedStart(*(FadeIn(prism_at[spot]) for spot in column_spots), lag_ratio=0.9),
+            run_time=2
+        )
+
+        # Then the rest, column by column outward
+        column_distances = sorted({abs(spot[0] - target[0]) for spot in prism_at} - {0})
+        self.play(
+            LaggedStart(
+                *(
+                    FadeIn(Group(*(prism for spot, prism in prism_at.items() if abs(spot[0] - target[0]) == distance)))
+                    for distance in column_distances
+                ),
+                lag_ratio=0.6,
+            ),
+            run_time=2
+        )
         self.wait()
 
     def lift_soldier_to(self, soldier, spot, lift_height=0.8, run_time=1):
@@ -854,6 +1180,46 @@ class Soldiers(InteractiveScene):
             occupied -= {start, over}
             occupied.add(end)
             jumps.append((start, over, end))
+        return jumps
+
+    def plan_losing_jumps(self, occupied, n_jumps=25, target=(0, 4)):
+        radius = self.board_radius
+        occupied = set(occupied)
+
+        def dist(point):
+            return abs(point[0] - target[0]) + abs(point[1] - target[1])
+
+        def legal_jumps(spots):
+            jumps = []
+            for start in sorted(spots):
+                for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                    over = (start[0] + dx, start[1] + dy)
+                    end = (start[0] + 2 * dx, start[1] + 2 * dy)
+                    if over not in spots or end in spots:
+                        continue
+                    if max(abs(end[0]), abs(end[1])) > radius:
+                        continue
+                    jumps.append((start, over, end))
+            return jumps
+
+        def losing_jumps(spots):
+            return [jump for jump in legal_jumps(spots) if dist(jump[2]) >= dist(jump[0])]
+
+        def after(spots, jump):
+            return (spots - {jump[0], jump[1]}) | {jump[2]}
+
+        jumps = []
+        for _ in range(n_jumps):
+            options = losing_jumps(occupied)
+            if options:
+                jump = max(options, key=lambda j: len(losing_jumps(after(occupied, j))))
+            else:
+                jump = max(
+                    legal_jumps(occupied),
+                    key=lambda j: (len(losing_jumps(after(occupied, j))), -dist(j[2]))
+                )
+            occupied = after(occupied, jump)
+            jumps.append(jump)
         return jumps
 
     def to_fixed_frame(self, point):
@@ -1004,17 +1370,20 @@ class Soldiers(InteractiveScene):
         center=None,
         height=None,
         drift_time=2.0,
+        rotate=False,
     ):
         frame = self.camera.frame
         frame.clear_updaters()
         initial_orientation = frame.get_orientation()
         initial_height = frame.get_height()
         initial_eye = frame.get_implied_camera_location()
+        initial_center = frame.get_center().copy()
         target_frame = frame.copy()
         target_frame.reorient(theta_degrees, phi_degrees, gamma_degrees, center, height)
         target_orientation = target_frame.get_orientation()
         target_height = target_frame.get_height()
         target_eye = target_frame.get_implied_camera_location()
+        target_center = target_frame.get_center().copy()
         fovy = frame.get_field_of_view()
         slerp = Slerp([0, 1], Rotation.concatenate([initial_orientation, target_orientation]))
         drift_time = max(drift_time, 1e-4)
@@ -1027,10 +1396,13 @@ class Soldiers(InteractiveScene):
             alpha = smooth(t)
             current_orientation = slerp(alpha)
             current_height = interpolate(initial_height, target_height, alpha)
-            current_eye = interpolate(initial_eye, target_eye, alpha)
-            focal_distance = 0.5 * current_height / np.tan(0.5 * fovy)
-            to_camera = current_orientation.as_matrix().T[2]
-            current_center = current_eye - focal_distance * to_camera
+            if rotate:
+                current_center = interpolate(initial_center, target_center, alpha)
+            else:
+                current_eye = interpolate(initial_eye, target_eye, alpha)
+                focal_distance = 0.5 * current_height / np.tan(0.5 * fovy)
+                to_camera = current_orientation.as_matrix().T[2]
+                current_center = current_eye - focal_distance * to_camera
             f.set_orientation(current_orientation)
             f.move_to(current_center)
             f.set_height(current_height)
