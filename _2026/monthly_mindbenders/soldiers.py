@@ -9,8 +9,9 @@ class ClippedUpdate(UpdateFromAlphaFunc):
 
 class Soldiers(InteractiveScene):
     samples = 4
-    # board_radius = 20
-    board_radius = 10
+    plan_radius = 10
+    # board_radius = 10
+    board_radius = 30
 
     def construct(self):
         # Setup
@@ -66,7 +67,7 @@ class Soldiers(InteractiveScene):
 
         # Label a soldier
         labeled_soldier = min(soldiers, key=lambda m: get_norm(m.get_center()[:2] - np.array([-2, -2])))
-        soldier_top = self.to_fixed_frame(labeled_soldier.get_zenith() + 0.05 * OUT)
+        soldier_top = self.to_fixed_frame(labeled_soldier[0].get_center() + 0.2 * OUT)
         soldier_label = Text("soldier", font_size=45)
         soldier_label.set_backstroke(BLACK, 5)
         soldier_label.move_to([soldier_top[0] + 1.5, 2.0, 0], DL)
@@ -184,7 +185,7 @@ class Soldiers(InteractiveScene):
         y_label = Tex("y", font_size=60).set_color(GREEN).next_to(y_line, RIGHT, buff=0.2)
         distance_marks = VGroup(x_line, y_line, x_label, y_label).set_z_index(6)
 
-        dist_equation = Tex(R"\text{dist} = x + y", font_size=90).set_backstroke(BLACK, 4)
+        dist_equation = Tex(R"\text{dist} = |x| + |y|", font_size=90).set_backstroke(BLACK, 4)
         dist_equation["x"][-1].set_fill(YELLOW)
         dist_equation["y"][0].set_fill(GREEN)
         dist_equation.shift(UP * 2 + LEFT * 1.5).fix_in_frame().set_z_index(10)
@@ -192,6 +193,7 @@ class Soldiers(InteractiveScene):
         self.play(
             active_soldiers.animate.set_opacity(0),
             *(mob.animate.set_opacity(0.3) for mob in dimmed),
+            dividing_line.animate.set_stroke(opacity=0.3),
             hole_a.animate.set_stroke(width=4),
             hole_b.animate.set_stroke(width=4),
         )
@@ -208,6 +210,7 @@ class Soldiers(InteractiveScene):
             FadeOut(dist_equation),
             active_soldiers.animate.set_opacity(1),
             *(mob.animate.set_opacity(1) for mob in dimmed),
+            dividing_line.animate.set_stroke(opacity=1),
             hole_a.animate.restore(),
             hole_b.animate.restore(),
         )
@@ -251,10 +254,11 @@ class Soldiers(InteractiveScene):
         highlight_width = 9
 
         self.play(
-            frame.animate.reorient(70, 63, 0, (0.23, 0.21, 1.08), 5.37),
+            frame.animate.reorient(65, 56, 0, (0.23, 0.21, 1.08), 5.37),
             other_soldiers.animate.set_opacity(0),
             row_rects.animate.set_opacity(0.1),
             other_holes.animate.set_opacity(0.3),
+            dividing_line.animate.set_stroke(opacity=0.3),
             run_time=2
         )
 
@@ -367,8 +371,9 @@ class Soldiers(InteractiveScene):
             back_ghost.animate.set_opacity(0),
             middle_soldier.animate.set_opacity(0),
             other_holes.animate.set_opacity(1),
-            LaggedStart(*(GrowFromEdge(prism, IN) for prism in prisms), lag_ratio=0.01, run_time=2),
-            LaggedStart(*(FadeIn(fraction, shift=0.3 * IN) for fraction in prism_fractions), lag_ratio=0.01, run_time=2),
+            dividing_line.animate.set_stroke(opacity=1),
+            self.lagged_by_ring(prisms, lambda prism: GrowFromEdge(prism, IN), target, run_time=2),
+            self.lagged_by_ring(prism_fractions, lambda fraction: FadeIn(fraction, shift=0.3 * IN), target, run_time=2),
             frame.animate(run_time=2).reorient(-10, 28, 0, (-0.24, 1.63, 1.71), 7.73),
             FadeOut(target_circle, time_span=(1, 2))
         )
@@ -384,6 +389,7 @@ class Soldiers(InteractiveScene):
             back_ghost.animate.set_opacity(ghost_opacity),
             middle_soldier.animate.set_opacity(ghost_opacity),
             other_holes.animate.set_opacity(0.3),
+            dividing_line.animate.set_stroke(opacity=0.3),
             frame.animate.reorient(-1, 45, 0, (-1.09, -0.17, 0.41), 5.37),
             FadeIn(target_circle),
             run_time=2
@@ -582,10 +588,12 @@ class Soldiers(InteractiveScene):
         # Solve the quadratic
         solution = get_algebra_tex(R"x = \frac{-1 + \sqrt{5}}{2} = \frac{1}{\varphi}")
         solution.next_to(quadratic, DOWN, buff=0.7).align_to(quadratic, LEFT)
+        self.merge_radicals(solution)
         solution_glyphs = self.get_sorted_glyphs(solution)
         positive_root = VGroup(*solution_glyphs[:-4]).set_z_index(10).set_backstroke(BLACK, 8)
         golden_ratio = VGroup(*solution_glyphs[-4:]).set_z_index(10).set_backstroke(BLACK, 8)
         other_root = get_algebra_tex(R"\text{or} \ \frac{-1 - \sqrt{5}}{2}")
+        self.merge_radicals(other_root)
         other_root.next_to(positive_root, RIGHT, buff=0.35)
 
         self.play(
@@ -688,6 +696,8 @@ class Soldiers(InteractiveScene):
                 continue
             top_label = Tex(f"\\varphi^{{{-d}}}", font_size=max(10, 40 * 0.9 ** d))
             top_label.move_to(prism.get_zenith() + 0.05 * OUT)
+            if point[1] > target[1]:
+                top_label.apply_depth_test()
             top_label_at[point] = top_label
         top_labels = VGroup(*top_label_at.values()).set_z_index(10)
         lattice_top_labels = [top_label_at[point] for point in weight_points]
@@ -698,13 +708,14 @@ class Soldiers(InteractiveScene):
         self.play(
             frame.animate.reorient(0, 33, 0, (-0.02, -0.80, 0.88), 11.04),
             *(ReplacementTransform(old, new) for old, new in zip(phi_weight_labels, lattice_top_labels)),
-            LaggedStart(*(GrowFromEdge(prism, IN) for prism in phi_prisms), lag_ratio=0.01),
-            LaggedStart(*(FadeIn(label, shift=0.3 * IN) for label in other_top_labels), lag_ratio=0.01),
+            self.lagged_by_ring(phi_prisms, lambda prism: GrowFromEdge(prism, IN), target),
+            self.lagged_by_ring(other_top_labels, lambda label: FadeIn(label, shift=0.3 * IN), target),
             other_soldiers.animate.set_opacity(1),
             back_ghost.animate.set_opacity(1),
             middle_soldier.animate.set_color(GREY_B).set_opacity(1),
             FadeOut(back_soldier),
             other_holes.animate.set_opacity(1),
+            dividing_line.animate.set_stroke(opacity=1),
             row_rects.animate.set_opacity(1),
             FadeOut(target_circle, time_span=(1, 2)),
             run_time=3
@@ -724,7 +735,7 @@ class Soldiers(InteractiveScene):
         )
 
         # Hop toward the target as the weights update
-        self.set_camera_target_position(-150, 63, 0, (-1.97, 0.15, -0.15), 8.79, drift_time=11.5, rotate=True)
+        self.set_camera_target_position(-145, 55, 0, (-1.93, 0.13, -0.13), 8.84, drift_time=11.5, rotate=True)
         hop_jumps = self.plan_jumps(n_jumps=14, seed=3) + [
             ((2, -5), (1, -5), (0, -5)),
             ((0, -6), (0, -5), (0, -4)),
@@ -763,7 +774,7 @@ class Soldiers(InteractiveScene):
                     on_jump(start, over, end)
 
         play_hops(hop_jumps, 10)
-        self.set_camera_target_position(-24, 59, 0, (-0.28, 0.31, -2.10), 11.75, drift_time=11, rotate=True)
+        self.set_camera_target_position(-25, 48, 0, (0.08, -0.41, -2.55), 12.19, drift_time=11, rotate=True)
         extra_jumps = self.plan_jumps(n_jumps=len(hop_jumps), seed=5, initial_jumps=hop_jumps)
         play_hops(extra_jumps, 10)
         self.wait()
@@ -831,9 +842,32 @@ class Soldiers(InteractiveScene):
 
         # Snap the target up row by row and track the total weight
         weight_label = Text("Total weight:", font_size=48)
-        weight_label.set_backstroke(BLACK, 10)
         weight_label.to_corner(UL).fix_in_frame().set_z_index(10)
-        weight_value = VMobject()
+        weight_value = VGroup().fix_in_frame().set_z_index(10)
+
+        digit_templates = {}
+        for digit in "0123456789":
+            template = Text(f"Total weight: {digit}.{digit}{digit}", font_size=48)
+            template.shift(weight_label[0].get_center() - template[0].get_center())
+            digit_templates[digit] = template[len(weight_label):]
+        digit_templates["."] = digit_templates["0"]
+
+        def get_weight_value(total):
+            chars = f"{total:.2f}"
+            value = VGroup(*(digit_templates[char][index].copy() for index, char in enumerate(chars)))
+            return value.fix_in_frame().set_z_index(10)
+
+        def get_weight_background(value):
+            content = VGroup(weight_label, value)
+            background = RoundedRectangle(
+                width=content.get_width() + 2 * 0.3,
+                height=content.get_height() + 2 * 0.3,
+                corner_radius=0.2,
+            )
+            background.set_fill(BLACK, 0.75).set_stroke(width=0)
+            return background.move_to(content).fix_in_frame().set_z_index(9)
+
+        weight_background = get_weight_background(get_weight_value(0))
 
         for index, row in enumerate(range(0, 5)):
             target[:] = [0, row, 0]
@@ -845,13 +879,10 @@ class Soldiers(InteractiveScene):
             total_weight = sum(phi ** -(abs(x - target[0]) + abs(y - target[1])) for x, y in soldier_at)
             if row == 4:
                 total_weight = 1
-            new_value = Text(f"{total_weight:.2f}", font_size=48)
-            new_value.set_backstroke(BLACK, 10)
-            new_value.next_to(weight_label, RIGHT, buff=0.2).align_to(weight_label[0], DOWN)
-            new_value.fix_in_frame().set_z_index(10)
-            self.remove(weight_value)
-            weight_value = new_value
-            self.add(weight_label, weight_value)
+            new_value = get_weight_value(total_weight)
+            weight_background.become(get_weight_background(new_value))
+            weight_value.set_submobjects(list(new_value))
+            self.add(weight_background, weight_label, weight_value)
             self.wait(0.5)
         self.wait()
 
@@ -892,6 +923,7 @@ class Soldiers(InteractiveScene):
             morph_weight_prism(target_prism, target_point, True, 0, 1, 1),
             FadeIn(target_label, shift=0.3 * IN),
             *(drop_in(dummy, max_opacity=0.5, grow_fraction=0.3) for dummy in dummy_soldiers),
+            FadeOut(VGroup(weight_background, weight_label, weight_value)),
             run_time=2
         )
         self.remove(*sinking_soldiers, *(prism for _, prism in sinking_prisms))
@@ -911,20 +943,20 @@ class Soldiers(InteractiveScene):
 
         target_label.add_updater(face_camera_in_plane)
         self.play(
-            frame.animate.reorient(165, 62, 0, (1.48, 0.48, -0.03), 6.94),
+            frame.animate.reorient(160, 54, 0, (1.06, 0.97, -0.66), 9.28),
             run_time=2
         )
 
         # Fade out the phantom soldiers
         dummy_soldiers.sort(key=lambda dummy: -dummy.get_y())
         self.play(
-            LaggedStart(*(FadeOut(dummy) for dummy in dummy_soldiers), lag_ratio=0.07),
+            LaggedStart(*(FadeOut(dummy) for dummy in dummy_soldiers), lag_ratio=0.01),
             run_time=1.5
         )
         self.wait(2)
 
         # Pull back and bring back the soldiers in the back rows
-        back_rows = sorted({spot[1] for spot in lower_spots if spot[1] <= -8}, reverse=True)
+        back_rows = sorted({spot[1] for spot in lower_spots if spot[1] <= -13}, reverse=True)
         back_row_groups = []
         for row in back_rows:
             row_soldiers = []
@@ -935,16 +967,13 @@ class Soldiers(InteractiveScene):
                     row_soldiers.append(new_soldier)
             back_row_groups.append(row_soldiers)
 
+        row_drops = [
+            AnimationGroup(*(drop_in(soldier, drop_height=0) for soldier in row_soldiers))
+            for row_soldiers in back_row_groups
+        ]
         self.play(
-            frame.animate(run_time=2).reorient(166, 63, 0, (2.88, -1.94, 3.98), 1.91),
-            LaggedStart(
-                *(
-                    AnimationGroup(*(drop_in(soldier, drop_height=0) for soldier in row_soldiers))
-                    for row_soldiers in back_row_groups
-                ),
-                lag_ratio=0.1,
-                time_span=(0.3, 2.5)
-            )
+            frame.animate(run_time=2).reorient(165, 56, 0, (3.10, -2.64, 4.93), 0.21),
+            *([LaggedStart(*row_drops, lag_ratio=0.1, time_span=(0.6, 2.8))] if row_drops else []),
         )
         self.wait()
 
@@ -972,7 +1001,8 @@ class Soldiers(InteractiveScene):
             target_soldier.animate.shift(0.3 * IN).set_opacity(0),
             morph_weight_prism(target_prism, target_point, False, 0, 1, 1),
             FadeOut(target_label),
-            run_time=2
+            FadeIn(VGroup(weight_background, weight_label, weight_value)),
+            run_time=3
         )
         self.remove(target_soldier, target_prism)
         self.wait()
@@ -986,12 +1016,6 @@ class Soldiers(InteractiveScene):
         # Zoom in on a sideways jump that makes no progress
         total_weight = [1.0]
 
-        def get_weight_value(total):
-            new_value = Text(f"{total:.2f}", font_size=48)
-            new_value.set_backstroke(BLACK, 10)
-            new_value.next_to(weight_label, RIGHT, buff=0.2).align_to(weight_label[0], DOWN)
-            return new_value.fix_in_frame().set_z_index(10)
-
         def lose_weight(start, over, end):
             total_weight[0] += sum(
                 sign * phi ** -(abs(point[0] - target[0]) + abs(point[1] - target[1]))
@@ -1000,7 +1024,9 @@ class Soldiers(InteractiveScene):
 
         def drop_weight_value(start, over, end):
             lose_weight(start, over, end)
-            weight_value.become(get_weight_value(total_weight[0]))
+            new_value = get_weight_value(total_weight[0])
+            weight_background.become(get_weight_background(new_value))
+            weight_value.set_submobjects(list(new_value))
 
         self.play(frame.animate.reorient(0, 54, 0, (0.45, -0.58, 1.19), 3.57), run_time=2)
         for i, jump in enumerate([((1, 1), (0, 1), (-1, 1)), ((-1, 1), (-1, 0), (-1, -1))]):
@@ -1039,13 +1065,13 @@ class Soldiers(InteractiveScene):
             self.frame.animate.reorient(0, 34, 0, (0, -2.11, 0), 11.04),
             LaggedStart(*(anim for _, anim in reset_items), lag_ratio=0.08),
             FadeOut(Group(*old_prisms)),
-            FadeOut(VGroup(weight_label, weight_value)),
+            FadeOut(VGroup(weight_background, weight_label, weight_value)),
             run_time=2
         )
         self.remove(*old_prisms)
         self.wait()
 
-        # Slide the target left, then right, then back, with the camera following
+        # Slide the target left, then right, then back
         snap_time = 0.2
         target_legs = [list(range(-1, -6, -1)), list(range(-4, 8)), list(range(6, -1, -1))]
         for leg in target_legs:
@@ -1055,7 +1081,6 @@ class Soldiers(InteractiveScene):
 
             self.play(
                 ClippedUpdate(target_circle, snap_target, rate_func=linear),
-                frame.animate.set_x(leg[-1]),
                 run_time=snap_time * len(leg)
             )
         self.wait(1)
@@ -1067,7 +1092,7 @@ class Soldiers(InteractiveScene):
         self.play(
             self.frame.animate.reorient(0, 53, 0, (0.05, -2.15, 0.07), 8.43),
             LaggedStart(*(FadeIn(prism_at[spot]) for spot in column_spots), lag_ratio=0.9),
-            run_time=2
+            run_time=4
         )
 
         # Then the rest, column by column outward
@@ -1080,9 +1105,12 @@ class Soldiers(InteractiveScene):
                 ),
                 lag_ratio=0.6,
             ),
-            run_time=2
+            run_time=4
         )
-        self.wait()
+        self.set_camera_target_position(8, 53, 0, (1.20, -1.93, 0.12), 8.43, drift_time=5)
+        self.wait(5)
+        self.set_camera_target_position(-15, 58, 0, (-0.81, -1.52, -0.35), 8.43, drift_time=5)
+        self.wait(5)
 
     def lift_soldier_to(self, soldier, spot, lift_height=0.8, run_time=1):
         start = soldier.get_center().copy()
@@ -1153,7 +1181,7 @@ class Soldiers(InteractiveScene):
 
     def plan_jumps(self, n_jumps=20, seed=1, target=(0, 4), noise=0.02, initial_jumps=()):
         rng = random.Random(seed)
-        radius = self.board_radius
+        radius = min(self.board_radius, self.plan_radius)
         sigma = (math.sqrt(5) - 1) / 2
         occupied = {(x, y) for x in range(-radius, radius + 1) for y in range(-radius, 0)}
         for start, over, end in initial_jumps:
@@ -1183,8 +1211,8 @@ class Soldiers(InteractiveScene):
         return jumps
 
     def plan_losing_jumps(self, occupied, n_jumps=25, target=(0, 4)):
-        radius = self.board_radius
-        occupied = set(occupied)
+        radius = min(self.board_radius, self.plan_radius)
+        occupied = {spot for spot in occupied if max(abs(spot[0]), abs(spot[1])) <= radius}
 
         def dist(point):
             return abs(point[0] - target[0]) + abs(point[1] - target[1])
@@ -1228,6 +1256,24 @@ class Soldiers(InteractiveScene):
         depth_factor = 1 - view_point[2] * frame.get_scale() / frame.get_focal_distance()
         return np.array([view_point[0] / depth_factor, view_point[1] / depth_factor, 0])
 
+    def merge_radicals(self, tex, tol=0.03):
+        glyphs = tex.family_members_with_points()
+        pairs = []
+        for bar in glyphs:
+            if bar.get_width() < 3 * bar.get_height():
+                continue
+            for radical in glyphs:
+                if radical is bar or radical.get_width() > 2 * radical.get_height():
+                    continue
+                touches = radical.get_left()[0] < bar.get_left()[0] <= radical.get_right()[0] + tol
+                if touches and abs(bar.get_top()[1] - radical.get_top()[1]) < tol:
+                    pairs.append((radical, bar))
+                    break
+        for radical, bar in pairs:
+            radical.append_vectorized_mobject(bar)
+            bar.clear_points()
+        return tex
+
     def get_sorted_glyphs(self, tex, count=None):
         glyphs = sorted(tex.family_members_with_points(), key=lambda m: m.get_x())
         if count is not None:
@@ -1248,6 +1294,17 @@ class Soldiers(InteractiveScene):
             last_alphas[:] = sub_alphas
 
         return ClippedUpdate(mobjects, update, run_time=run_time, rate_func=linear)
+
+    def lagged_by_ring(self, mobjects, get_anim, center, lag_ratio=0.2, ring_width=1.0, **kwargs):
+        rings = {}
+        for mob in mobjects:
+            d = int(round(math.hypot(mob.get_x() - center[0], mob.get_y() - center[1]) / ring_width))
+            rings.setdefault(d, []).append(get_anim(mob))
+        return LaggedStart(
+            *(AnimationGroup(*rings[d]) for d in sorted(rings)),
+            lag_ratio=lag_ratio,
+            **kwargs
+        )
 
     def illustrated_soldier_jump(self, soldier1, soldier2, color=YELLOW, run_time=3, time_traced=4):
         line = DashedLine(soldier2.get_center(), soldier1.get_center(), dash_length=0.025)
@@ -1334,16 +1391,17 @@ class Soldiers(InteractiveScene):
             rings.add(Annulus(inner_radius=r0, outer_radius=r0 + ring_width, fill_color=color, fill_opacity=1, stroke_width=0))
         return rings
 
-    def get_soldier(self, x, y, ball_radius=0.15, base_radius=0.07, base_height=0.25):
-        top = Sphere(radius=ball_radius, resolution=(15, 8))
-        base = Cone(radius=base_radius, height=1, resolution=(12, 2))
+    def get_soldier(self, x, y, ball_radius=0.15, base_radius=0.07, base_height=0.25, neck_overlap=0.015):
+        top = TrueDot(radius=ball_radius)
+        base = Cone(radius=base_radius, height=1 - ball_radius + neck_overlap, resolution=(12, 2))
         base.rotate(PI, RIGHT)
-        base.move_to(top.get_center(), OUT)
+        base.move_to(top.get_center() + (ball_radius - neck_overlap) * IN, OUT)
         soldier = Group(top, base)
         soldier.set_color(GREY_B)
-        soldier.set_shading(0.5, 0.5, 0.1)
+        base.set_shading(0.5, 0.5, 0.1)
+        top.set_shading(1).apply_depth_test()
         z = -base_height + ball_radius
-        soldier.move_to((x, y, z))
+        soldier.shift((x, y, z + (1 - ball_radius) / 2))
         return soldier
 
     def choose_weighted_jump(self, soldiers, target_xy=np.array([1, 1]), bias=0.3, exclude_jump=None):
