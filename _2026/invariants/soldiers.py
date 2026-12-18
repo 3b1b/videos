@@ -42,7 +42,7 @@ class Soldiers(InteractiveScene):
             hole.set_width(max(a * hole_width, 1e-3))
             hole.set_stroke(width=a * hole_stroke_width)
 
-        self.play(self.lagged_by_distance(holes, grow_hole, run_time=1.5))
+        self.play(self.lagged_by_distance(holes, grow_hole, run_time=5))
 
         for soldier in soldiers:
             soldier.shift(0.5 * OUT).set_opacity(0)
@@ -60,7 +60,7 @@ class Soldiers(InteractiveScene):
         dividing_line.set_stroke(WHITE, 2)
 
         self.play(
-            self.lagged_by_distance(soldiers, drop_soldier, run_time=2.5),
+            self.lagged_by_distance(soldiers, drop_soldier, run_time=5),
             FadeIn(dividing_line, run_time=2.5),
         )
         self.wait()
@@ -86,7 +86,7 @@ class Soldiers(InteractiveScene):
             for soldier in soldiers
         }
         jumps = self.plan_jumps(n_jumps=20, seed=1)
-        arrow_index = 7
+        arrow_index = 10
         arrow_xs = np.linspace(-self.board_radius + 1, self.board_radius - 1, max(2, int(round(self.board_radius / 1.25))))
         forward_arrows = self.get_forward_arrows(dividing_line.get_y(), arrow_xs)
         row_rects = self.get_row_rectangles(background).shift(OUT * 0.01)
@@ -110,10 +110,12 @@ class Soldiers(InteractiveScene):
             jumped = soldier_at.pop(over)
             soldier_at[end] = jumper
             if index == 0:
-                self.play(self.arc_soldier_jump(jumper, jumped, run_time=1.5, time_traced=1.5))
+                self.play(self.arc_soldier_jump(jumper, jumped, run_time=3, time_traced=1.5))
+                self.wait(2)
                 self.play(jumped.animate.set_color(RED))
-                self.set_camera_target_position(35, 53, 0, (0.53, -0.31, 0.06), 7.73, drift_time=20)
+                self.wait(1.5)
                 self.play(FadeOut(jumped))
+                self.set_camera_target_position(35, 53, 0, (0.53, -0.31, 0.06), 7.73, drift_time=20)
             else:
                 jump_time = 0.7
                 self.play(
@@ -239,7 +241,13 @@ class Soldiers(InteractiveScene):
         weight_labels.set_z_index(6)
         self.play(FadeIn(weight_labels, run_time=1.5))
         self.wait(3)
-        self.remove(weight_labels)
+        golden_ratio_text = Tex(R"\varphi = \frac{1 + \sqrt{5}}{2}")
+        rect = BackgroundRectangle(golden_ratio_text, buff=0.3).round_corners(0.2)
+        VGroup(rect, golden_ratio_text).fix_in_frame().to_corner(UL, buff=0.8)
+        self.play(frame.animate(run_time=2).reorient(0, 27, 0, (0.05, 0.19, 1.51), 3.49))
+        self.play(FadeIn(rect), Write(golden_ratio_text))
+        self.wait(2)
+        self.remove(weight_labels, golden_ratio_text, rect)
 
         # Zoom in on 3 lattice points
         lattice_points = [(-2, -2), (-2, -1), (-2, 0)]
@@ -372,12 +380,15 @@ class Soldiers(InteractiveScene):
             middle_soldier.animate.set_opacity(0),
             other_holes.animate.set_opacity(1),
             dividing_line.animate.set_stroke(opacity=1),
-            self.lagged_by_ring(prisms, lambda prism: GrowFromEdge(prism, IN), target, run_time=2),
-            self.lagged_by_ring(prism_fractions, lambda fraction: FadeIn(fraction, shift=0.3 * IN), target, run_time=2),
-            frame.animate(run_time=2).reorient(-10, 28, 0, (-0.24, 1.63, 1.71), 7.73),
+            self.lagged_by_ring(prisms, lambda prism: GrowFromEdge(prism, IN), target, run_time=5),
+            self.lagged_by_ring(prism_fractions, lambda fraction: FadeIn(fraction, shift=0.3 * IN), target, run_time=5),
+            frame.animate(run_time=3).reorient(-10, 28, 0, (-0.24, 1.63, 1.71), 7.73),
             FadeOut(target_circle, time_span=(1, 2))
         )
         self.wait()
+
+        # Pan the camera around
+        self.play(frame.animate.reorient(44, 50, 0, (1.47, 2.05, 0.61), 7.17), run_time=5)
 
         # Go back to the example with 3 pegs
         target_circle.deactivate_depth_test()
@@ -718,7 +729,7 @@ class Soldiers(InteractiveScene):
             dividing_line.animate.set_stroke(opacity=1),
             row_rects.animate.set_opacity(1),
             FadeOut(target_circle, time_span=(1, 2)),
-            run_time=3
+            run_time=6
         )
         soldiers.remove(back_soldier)
         soldiers.add(back_ghost)
@@ -1008,9 +1019,9 @@ class Soldiers(InteractiveScene):
         self.wait()
 
         # Replay the experiment, rapidfire
-        self.set_camera_target_position(0, 33, 0, (-0.01, -0.70, 0.95), 9.84, drift_time=6)
+        self.set_camera_target_position(0, 33, 0, (-0.01, -0.70, 0.95), 9.84, drift_time=10)
         replay_jumps = self.plan_jumps(n_jumps=15, seed=6)
-        play_hops(replay_jumps, 6)
+        play_hops(replay_jumps, 10)
         self.wait()
 
         # Zoom in on a sideways jump that makes no progress
@@ -1040,7 +1051,7 @@ class Soldiers(InteractiveScene):
         losing_jumps = self.plan_losing_jumps(set(soldier_at), n_jumps=25, target=(int(target[0]), int(target[1])))
         self.set_camera_target_position(0, 33, 0, (-0.04, -3.06, -0.64), 11.04, drift_time=3)
         self.wait(1)
-        play_hops(losing_jumps, 10, on_jump=drop_weight_value)
+        play_hops(losing_jumps, 23, on_jump=drop_weight_value)
         self.wait()
 
         # Reset the soldiers and clear away the weights
@@ -1107,10 +1118,12 @@ class Soldiers(InteractiveScene):
             ),
             run_time=4
         )
-        self.set_camera_target_position(8, 53, 0, (1.20, -1.93, 0.12), 8.43, drift_time=5)
-        self.wait(5)
-        self.set_camera_target_position(-15, 58, 0, (-0.81, -1.52, -0.35), 8.43, drift_time=5)
-        self.wait(5)
+
+        # Pan the camera around
+        self.set_camera_target_position(8, 53, 0, (1.20, -1.93, 0.12), 8.43, drift_time=10)
+        self.wait(10)
+        self.set_camera_target_position(-15, 58, 0, (-0.81, -1.52, -0.35), 8.43, drift_time=10)
+        self.wait(10)
 
     def lift_soldier_to(self, soldier, spot, lift_height=0.8, run_time=1):
         start = soldier.get_center().copy()
@@ -1467,3 +1480,24 @@ class Soldiers(InteractiveScene):
             if t >= 1.0:
                 f.remove_updater(update_camera)
         frame.add_updater(update_camera)
+
+
+class ManhattanDistanceAndL1Norm(InteractiveScene):
+    def construct(self):
+        # Write "Manhattan Distance"
+        manhattan_distance = TexText("Manhattan Distance", font_size=80).set_backstroke(BLACK, 4).to_edge(LEFT)
+        self.play(Write(manhattan_distance, stroke_color=WHITE))
+        self.wait(0.3)
+
+        # Write "L1 Norm"
+        l1_norm = TexText("L1 Norm", font_size=80).set_backstroke(BLACK, 4).next_to(manhattan_distance, DOWN, buff=0.7).to_edge(LEFT)
+        self.play(Write(l1_norm, stroke_color=WHITE))
+        self.wait(1)
+
+
+class WriteMonovariant(InteractiveScene):
+    def construct(self):
+        # Write "Monovariant"
+        monovariant = TexText("Monovariant", font_size=80).set_backstroke(BLACK, 8).to_edge(LEFT)
+        self.play(Write(monovariant, stroke_color=WHITE))
+        self.wait(1)
