@@ -596,7 +596,72 @@ class Soldiers(InteractiveScene):
         self.add(quadratic)
         self.wait()
 
-        # Solve the quadratic
+        # Bring up the quadratic formula where the solutions will go
+        def place_like_solution(tex):
+            reference = get_algebra_tex(R"x = \frac{-1 + \sqrt{5}}{2} = \frac{1}{\varphi}")
+            reference.next_to(quadratic, DOWN, buff=0.7).align_to(quadratic, LEFT)
+            tex.align_to(quadratic, LEFT)
+            tex.shift((self.get_sorted_glyphs(reference)[1].get_y() - self.get_sorted_glyphs(tex)[1].get_y()) * UP)
+            return tex
+
+        formula = place_like_solution(self.merge_radicals(get_algebra_tex(R"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}")))
+        f_lhs, f_bar, f_num, f_den = self.split_fraction_glyphs(formula.family_members_with_points())
+        assert len(f_num) == 10 and len(f_den) == 2, f"Unexpected formula glyphs: {len(f_num)}, {len(f_den)}"
+        self.play(Write(formula, stroke_color=WHITE, run_time=1.5))
+        self.wait()
+
+        # Plug in a, b and c
+        a_term, b_term, c_term = VGroup(*quad_glyphs[0:2]), VGroup(quad_glyphs[3]), VGroup(*quad_glyphs[4:6])
+        f_a, f_b, f_c = [f_num[8], f_den[1]], [f_num[1], f_num[4]], [f_num[9]]
+        plugged = place_like_solution(self.merge_radicals(get_algebra_tex(R"x = \frac{-1 \pm \sqrt{1^2 - 4(1)(-1)}}{2(1)}")))
+        p_lhs, p_bar, p_num, p_den = self.split_fraction_glyphs(plugged.family_members_with_points())
+        assert len(p_num) == 15 and len(p_den) == 4, f"Unexpected plugged glyphs: {len(p_num)}, {len(p_den)}"
+        p_a, p_b, p_c = [p_num[9], p_den[2]], [p_num[1], p_num[4]], [p_num[12], p_num[13]]
+        p_parens = [p_num[8], p_num[10], p_num[11], p_num[14], p_den[1], p_den[3]]
+
+        def fly_from_term(glyph, term):
+            glyph.save_state()
+            glyph.move_to(term).set_opacity(0)
+            return Restore(glyph, path_arc=-PI / 4)
+
+        kept_pairs = [
+            (f_lhs[0], p_lhs[0]), (f_lhs[1], p_lhs[1]), (f_bar, p_bar), (f_den[0], p_den[0]),
+            *((f_num[i], p_num[i]) for i in (0, 2, 5, 6, 7)),
+        ]
+        self.play(
+            *(ReplacementTransform(old, new) for old, new in kept_pairs),
+            self.slide_radical(f_num[3], p_num[3]),
+            *(FadeOut(letter, shift=0.2 * UP) for letter in [*f_a, *f_b, *f_c]),
+            *(fly_from_term(glyph, a_term) for glyph in p_a),
+            *(fly_from_term(glyph, b_term) for glyph in p_b),
+            TransformFromCopy(c_term, VGroup(*p_c), path_arc=-PI / 4),
+            *(FadeIn(paren) for paren in p_parens),
+            run_time=2
+        )
+        self.remove(f_num[3])
+        self.add(plugged)
+        self.wait()
+
+        # Simplify under the square root
+        simplified = place_like_solution(self.merge_radicals(get_algebra_tex(R"x = \frac{-1 \pm \sqrt{5}}{2}")))
+        s_lhs, s_bar, s_num, s_den = self.split_fraction_glyphs(simplified.family_members_with_points())
+        assert len(s_num) == 5 and len(s_den) == 1, f"Unexpected simplified glyphs: {len(s_num)}, {len(s_den)}"
+        self.play(
+            *(
+                ReplacementTransform(old, new)
+                for old, new in [(p_lhs[0], s_lhs[0]), (p_lhs[1], s_lhs[1]), (p_bar, s_bar), (p_den[0], s_den[0]), *zip(p_num[:3], s_num[:3])]
+            ),
+            self.slide_radical(p_num[3], s_num[3]),
+            *(glyph.animate.move_to(s_num[4]).set_opacity(0) for glyph in p_num[4:]),
+            FadeOut(VGroup(*p_den[1:])),
+            FadeIn(s_num[4], time_span=(0.5, 1.5)),
+            run_time=1.5
+        )
+        self.remove(*p_num[3:])
+        self.add(simplified)
+        self.wait()
+
+        # Split into the positive and negative roots
         solution = get_algebra_tex(R"x = \frac{-1 + \sqrt{5}}{2} = \frac{1}{\varphi}")
         solution.next_to(quadratic, DOWN, buff=0.7).align_to(quadratic, LEFT)
         self.merge_radicals(solution)
@@ -607,9 +672,27 @@ class Soldiers(InteractiveScene):
         self.merge_radicals(other_root)
         other_root.next_to(positive_root, RIGHT, buff=0.35)
 
+        r_lhs, r_bar, r_num, r_den = self.split_fraction_glyphs(positive_root)
+        o_lhs, o_bar, o_num, o_den = self.split_fraction_glyphs(other_root.family_members_with_points())
+        plus_minus = s_num[2]
+        plus_part, minus_part = self.split_plus_minus(plus_minus, r_num[2], o_num[2])
+        self.remove(plus_minus)
+        self.add(plus_part, minus_part)
         self.play(
-            Write(positive_root, stroke_color=WHITE, run_time=1.5),
-            Write(other_root, stroke_color=WHITE, time_span=(1, 2.5)),
+            *(
+                ReplacementTransform(old, new)
+                for old, new in [
+                    (s_lhs[0], r_lhs[0]), (s_lhs[1], r_lhs[1]), (s_bar, r_bar), (s_den[0], r_den[0]),
+                    (plus_part, r_num[2]), *((s_num[i], r_num[i]) for i in (0, 1, 3, 4)),
+                ]
+            ),
+            *(
+                TransformFromCopy(old, new)
+                for old, new in [(s_bar, o_bar), (s_den[0], o_den[0]), *((s_num[i], o_num[i]) for i in (0, 1, 3, 4))]
+            ),
+            ReplacementTransform(minus_part, o_num[2]),
+            FadeIn(VGroup(*o_lhs), time_span=(0.5, 1.5)),
+            run_time=1.5
         )
         self.wait()
 
@@ -705,7 +788,7 @@ class Soldiers(InteractiveScene):
             d = abs(point[0] - target[0]) + abs(point[1] - target[1])
             if d > max_fraction_distance:
                 continue
-            top_label = Tex(f"\\varphi^{{{-d}}}", font_size=max(10, 40 * 0.9 ** d))
+            top_label = Tex(f"{phi ** -d:.2f}", font_size=max(10, 40 * 0.9 ** d))
             top_label.move_to(prism.get_zenith() + 0.05 * OUT)
             if point[1] > target[1]:
                 top_label.apply_depth_test()
@@ -717,8 +800,8 @@ class Soldiers(InteractiveScene):
 
         target_circle.apply_depth_test()
         self.play(
-            frame.animate.reorient(0, 33, 0, (-0.02, -0.80, 0.88), 11.04),
-            *(ReplacementTransform(old, new) for old, new in zip(phi_weight_labels, lattice_top_labels)),
+            frame.animate(time_span=(0, 1.5)).reorient(0, 33, 0, (-0.02, -0.80, 0.88), 11.04),
+            *(FadeTransform(old, new, time_span=(0, 1)) for old, new in zip(phi_weight_labels, lattice_top_labels)),
             self.lagged_by_ring(phi_prisms, lambda prism: GrowFromEdge(prism, IN), target),
             self.lagged_by_ring(other_top_labels, lambda label: FadeIn(label, shift=0.3 * IN), target),
             other_soldiers.animate.set_opacity(1),
@@ -736,17 +819,26 @@ class Soldiers(InteractiveScene):
         soldier_at.pop(lattice_points[2])
         soldier_at[lattice_points[0]] = back_ghost
         soldier_at[lattice_points[1]] = middle_soldier
-        self.wait()
+
+        # Pan around the weights
+        self.set_camera_target_position(-21, 45, 0, (-0.75, 0.14, 1.47), 11.04, drift_time=4)
+        self.wait(4)
+        self.set_camera_target_position(23, 49, 0, (0.99, 0.15, 0.61), 11.04, drift_time=4)
+        self.wait(4)
+
+        # Keep only the weights under the soldiers
         empty_points = [point for point in prism_at if point not in soldier_at]
         target_circle.deactivate_depth_test()
         self.play(
+            frame.animate.reorient(0, 33, 0, (-0.02, -0.80, 0.88), 11.04),
             FadeOut(top_labels),
             FadeOut(Group(*(prism_at.pop(point) for point in empty_points))),
             FadeIn(target_circle),
+            run_time=2
         )
 
         # Hop toward the target as the weights update
-        self.set_camera_target_position(-145, 55, 0, (-1.93, 0.13, -0.13), 8.84, drift_time=11.5, rotate=True)
+        self.set_camera_target_position(-145, 55, 0, (-1.93, 0.13, -0.13), 8.84, drift_time=14, rotate=True)
         hop_jumps = self.plan_jumps(n_jumps=14, seed=3) + [
             ((2, -5), (1, -5), (0, -5)),
             ((0, -6), (0, -5), (0, -4)),
@@ -784,10 +876,10 @@ class Soldiers(InteractiveScene):
                 if on_jump is not None:
                     on_jump(start, over, end)
 
-        play_hops(hop_jumps, 10)
-        self.set_camera_target_position(-25, 48, 0, (0.08, -0.41, -2.55), 12.19, drift_time=11, rotate=True)
+        play_hops(hop_jumps, 14)
+        self.set_camera_target_position(-25, 48, 0, (0.08, -0.41, -2.55), 12.19, drift_time=14, rotate=True)
         extra_jumps = self.plan_jumps(n_jumps=len(hop_jumps), seed=5, initial_jumps=hop_jumps)
-        play_hops(extra_jumps, 10)
+        play_hops(extra_jumps, 14)
         self.wait()
 
         # Reset the board, with the prisms following the pegs
@@ -842,10 +934,44 @@ class Soldiers(InteractiveScene):
                 morph_weight_prism(new_prism, spot, True, 0, 1, 1),
             )))
 
+        label_templates = {}
+
+        def get_prism_label(point, min_d):
+            d = int(abs(point[0] - target[0]) + abs(point[1] - target[1]))
+            key = (d, min_d)
+            if key not in label_templates:
+                label_templates[key] = Tex(Rf"\varphi^{{{-d}}}", font_size=max(10, 55 * 0.9 ** (d - min_d)))
+                label_templates[key].set_backstroke(BLACK, 2)
+            label = label_templates[key].copy()
+            height = prism_height_scale * max(phi ** -d, min_prism_height)
+            label.move_to(np.array([point[0], point[1], 0.01 + height + 0.05]))
+            return label
+
+        def get_prism_labels():
+            min_d = int(min(abs(x - target[0]) + abs(y - target[1]) for x, y in soldier_at))
+            labels = VGroup(*(
+                get_prism_label(point, min_d)
+                for point in soldier_at
+                if abs(point[0] - target[0]) + abs(point[1] - target[1]) <= max_fraction_distance
+            ))
+            return labels.set_z_index(10)
+
+        prism_labels = get_prism_labels()
+        label_columns = {}
+        for label in prism_labels:
+            label_columns.setdefault(int(round(label.get_x())), []).append(label)
+
         reset_items.sort(key=lambda item: item[0])
         self.set_camera_target_position(0, 34, 0, (0, -2.11, 0), 11.04, drift_time=2)
         self.play(
             LaggedStart(*(anim for _, anim in reset_items), lag_ratio=0.08),
+            LaggedStart(
+                *(
+                    AnimationGroup(*(FadeIn(label, shift=0.3 * IN) for label in label_columns[x]))
+                    for x in sorted(label_columns)
+                ),
+                lag_ratio=0.08,
+            ),
             run_time=2
         )
         self.remove(*vacated_prisms)
@@ -887,6 +1013,9 @@ class Soldiers(InteractiveScene):
                 self.remove(prism_at[point])
                 prism_at[point] = get_weight_prism(point)
                 self.add(prism_at[point])
+            self.remove(prism_labels, *prism_labels)
+            prism_labels.set_submobjects(list(get_prism_labels()))
+            self.add(prism_labels)
             total_weight = sum(phi ** -(abs(x - target[0]) + abs(y - target[1])) for x, y in soldier_at)
             if row == 4:
                 total_weight = 1
@@ -896,6 +1025,9 @@ class Soldiers(InteractiveScene):
             self.add(weight_background, weight_label, weight_value)
             self.wait(0.5)
         self.wait()
+
+        # Clear the weight labels
+        self.play(FadeOut(prism_labels))
 
         # Trade the whole army for a single soldier on the target
         target_point = (int(target[0]), int(target[1]))
@@ -1287,6 +1419,71 @@ class Soldiers(InteractiveScene):
             bar.clear_points()
         return tex
 
+    def slide_radical(self, old, new):
+        def get_parts(radical):
+            subpaths = radical.get_subpaths()
+            check = VMobject()
+            for subpath in subpaths[:-1]:
+                check.add_subpath(subpath)
+            return check, subpaths[-1].min(axis=0), subpaths[-1].max(axis=0)
+
+        old_check, old_bar_min, old_bar_max = get_parts(old)
+        new_check, new_bar_min, new_bar_max = get_parts(new)
+        old_box = (old_check.get_center(), old_check.get_width(), old_check.get_height())
+        new_box = (new_check.get_center(), new_check.get_width(), new_check.get_height())
+
+        def update(mob, alpha):
+            if alpha >= 1:
+                check = new_check
+            else:
+                check = old_check.copy()
+                check.stretch_to_fit_width(interpolate(old_box[1], new_box[1], alpha))
+                check.stretch_to_fit_height(interpolate(old_box[2], new_box[2], alpha))
+                check.move_to(interpolate(old_box[0], new_box[0], alpha))
+            low = interpolate(old_bar_min, new_bar_min, alpha)
+            high = interpolate(old_bar_max, new_bar_max, alpha)
+            bar = Rectangle(width=high[0] - low[0], height=high[1] - low[1]).move_to((low + high) / 2)
+            result = new.copy()
+            result.clear_points()
+            for subpath in [*check.get_subpaths(), *bar.get_subpaths()]:
+                result.add_subpath(subpath)
+            mob.become(result)
+
+        return ClippedUpdate(old, update)
+
+    def get_bar_centers(self, glyph):
+        points = glyph.get_points()
+        left_cap = points[points[:, 0] < points[:, 0].min() + 0.15 * glyph.get_width()][:, 1]
+        split = (left_cap.min() + left_cap.max()) / 2
+        groups = [left_cap[left_cap >= split], left_cap[left_cap < split]] if np.ptp(left_cap) > 0.3 * glyph.get_height() else [left_cap]
+        return [(group.min() + group.max()) / 2 for group in groups]
+
+    def split_plus_minus(self, plus_minus, plus, minus):
+        middle_y, bottom_y = self.get_bar_centers(plus_minus)
+        top_y = plus_minus.get_top()[1]
+
+        plus_part = plus.copy()
+        plus_part.stretch_to_fit_width(plus_minus.get_width())
+        plus_bar_y = self.get_bar_centers(plus_part)[0]
+        plus_part.stretch((top_y - middle_y) / (plus_part.get_top()[1] - plus_bar_y), 1, about_point=[0, plus_bar_y, 0])
+        plus_part.shift([plus_minus.get_x() - plus_part.get_x(), middle_y - plus_bar_y, 0])
+
+        minus_part = minus.copy()
+        minus_part.stretch_to_fit_width(plus_minus.get_width())
+        minus_part.shift([plus_minus.get_x() - minus_part.get_x(), bottom_y - minus_part.get_y(), 0])
+        return plus_part, minus_part
+
+    def split_fraction_glyphs(self, glyphs):
+        glyphs = list(glyphs)
+        flat = [glyph for glyph in glyphs if glyph.get_width() > 4 * glyph.get_height()]
+        bar = max(flat, key=lambda glyph: glyph.get_width())
+        lhs = sorted((g for g in glyphs if g.get_right()[0] < bar.get_left()[0]), key=lambda g: g.get_x())
+        used = {id(bar), *(id(g) for g in lhs)}
+        rest = [g for g in glyphs if id(g) not in used]
+        num = sorted((g for g in rest if g.get_y() > bar.get_y()), key=lambda g: g.get_left()[0])
+        den = sorted((g for g in rest if g.get_y() < bar.get_y()), key=lambda g: g.get_left()[0])
+        return lhs, bar, num, den
+
     def get_sorted_glyphs(self, tex, count=None):
         glyphs = sorted(tex.family_members_with_points(), key=lambda m: m.get_x())
         if count is not None:
@@ -1501,3 +1698,37 @@ class WriteMonovariant(InteractiveScene):
         monovariant = TexText("Monovariant", font_size=80).set_backstroke(BLACK, 8).to_edge(LEFT)
         self.play(Write(monovariant, stroke_color=WHITE))
         self.wait(1)
+
+
+class TotalWeightCalculation(InteractiveScene):
+    def construct(self):
+        # Show the total weight calculation
+        phi_def = Tex(R"\varphi = \frac{1 + \sqrt{5}}{2}")
+
+        key_fact = Tex(R"\text{Key fact: } \varphi^{-2} + \varphi^{-1} = 1 \quad \Rightarrow \quad 1 - \varphi^{-1} = \varphi^{-2}")
+        top_line = VGroup(phi_def, key_fact)
+        top_line.arrange(RIGHT, buff=1.5)
+
+        first_row_lines = VGroup(
+            Tex(R"\text{First row: } \varphi^{-5} + 2\left(\varphi^{-6} + \varphi^{-7} + \varphi^{-8} + \cdots\right) = \varphi^{-5} + 2 \cdot \frac{\varphi^{-6}}{1 - \varphi^{-1}} = \varphi^{-5} + 2 \cdot \frac{\varphi^{-6}}{\varphi^{-2}}"),
+            Tex(R"= \varphi^{-5} + 2\varphi^{-4} = \left(\varphi^{-5} + \varphi^{-4}\right) + \varphi^{-4} = \varphi^{-3}\left(\varphi^{-2} + \varphi^{-1}\right) + \varphi^{-4} = \varphi^{-3} + \varphi^{-4} = \varphi^{-2}\left(\varphi^{-1} + \varphi^{-2}\right) = \varphi^{-2}"),
+        )
+
+        all_rows_line = Tex(R"\text{All rows: } \varphi^{-2} + \varphi^{-3} + \varphi^{-4} + \cdots = \frac{\varphi^{-2}}{1 - \varphi^{-1}} = \frac{\varphi^{-2}}{\varphi^{-2}} = 1")
+
+        first_row_lines.arrange(DOWN, buff=0.15, aligned_edge=LEFT)
+        content = VGroup(top_line, first_row_lines, all_rows_line)
+        content.arrange(DOWN, buff=0.25, aligned_edge=LEFT)
+        content.set_width(FRAME_WIDTH - 1)
+        content.set_max_height(FRAME_HEIGHT / 2 - 0.3)
+        content.to_edge(UP, buff=0.2)
+        content.to_edge(LEFT, buff=0.5)
+
+        self.add(content)
+        self.wait()
+
+        # Circle the final result
+        answer = all_rows_line[-1]
+        answer_box = SurroundingRectangle(answer, buff=0.1).set_stroke(YELLOW, 3)
+        self.play(ShowCreation(answer_box))
+        self.wait()
