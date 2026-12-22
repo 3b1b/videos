@@ -1448,6 +1448,28 @@ class QuadrantExplorerPart2(TurboScene):
             )
             self.wait(2)
 
+            # Hide a monster in every column of the subproblem along a diagonal wall running down and to the right of the initial monster to the bottom of the board
+            if False:
+                wall = get_partial_monster_staircase(original_monster_pos[0] + 1, n - 2, original_monster_pos[1] + 1, n - 2)
+                for monster_pos in wall:
+                    new_monster = Monster(self.grid, *monster_pos).set_z_index(200)
+                    self.grid.monsters.add(new_monster)
+                    self.grid.monster_positions.append(monster_pos)
+                    self.grid.get_tile(*monster_pos).set_has_monster(True)
+                    self.add(new_monster)
+
+                # Brute force the subproblem, which now costs a life for every column of the wall
+                def brute_force():
+                    for col in range(original_monster_pos[0] + 1, n - 1):
+                        if turbo.try_col(col):
+                            return
+                        turbo.move_to_col(original_monster_pos[0])
+                        turbo.move_to_row(original_monster_pos[1] - 1)
+                        turbo.move(RIGHT)
+                        turbo.move(DOWN)
+                turbo.move_speed = 10
+                brute_force()
+
             # Hide a monster in every column of the subproblem but one near the end
             blocking_rows = [23, 27, 25, 30, 20, 28, 29, 22, 21, 24, 26]
             for i, row in enumerate(blocking_rows):
@@ -1748,6 +1770,41 @@ class QuadrantExplorerPart3(TurboScene):
         self.play(FadeOut(lower_half_rect))
         self.wait(2)
 
+        # Show the most adversarial case for the upper-left quadrant, a diagonal wall of monsters all the way down to the row of the initial monster
+        if False:
+            original_positions = list(self.grid.monster_positions)
+            wall = get_partial_monster_staircase(0, hardcoded_monsters[0][0] - 1, 1, hardcoded_monsters[0][1] - 1)
+            self.reset_grid(monster_positions=get_random_monster_positions(n, hardcoded_monsters=[hardcoded_monsters[0]] + wall))
+            monster = self.grid.get_monster(*hardcoded_monsters[0])
+            self.play(
+                self.grid.reveal_monster(*hardcoded_monsters[0]),
+                monster.animate_set_time(monster.X_START),
+                run_time=0.001
+            )
+            wall_monsters = list(self.grid.monsters[1:len(wall) + 1])
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in wall_monsters], lag_ratio=0.1)
+            )
+            self.wait(1)
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_START) for monster in wall_monsters[::-1]], lag_ratio=0.1)
+            )
+            self.wait(1)
+
+            # Brute force the upper-left quadrant, which now costs a life for every column of the wall
+            def brute_force():
+                for col in range(hardcoded_monsters[0][0] - 1):
+                    turbo.move_to_col(col)
+                    if turbo.move_to_row(hardcoded_monsters[0][1]):
+                        return
+            brute_force()
+            self.wait(2)
+
+            # Get underneath one of the monsters and go to the bottom
+            turbo.move_to_col(wall[-1][0])
+            turbo.move_to_row(n - 1)
+            self.wait(1)
+
         # Try to brute force the upper-left quadrant
         def brute_force():
             for col in range(hardcoded_monsters[0][0] - 1):
@@ -1960,6 +2017,46 @@ class BinarySearchIntroduction(TurboScene):
             TransformMatchingShapes(label, new_label, run_time=1)
         )
         self.wait(2)
+
+        # Show the most adversarial case for the subproblem, a diagonal wall of monsters all the way down to the bottom of the board
+        if False:
+            wall = get_partial_monster_staircase(monster1_pos[0] + 1, n - 2, monster1_pos[1] + 1, n - 2)
+            self.reset_grid(monster_positions=[monster1_pos, monster2_pos] + wall)
+            self.add(quadrant_box, new_brace, new_label)
+            known_tiles = []
+            for pos in [monster1_pos, monster2_pos]:
+                monster = self.grid.get_monster(*pos)
+                monster.set_time(monster.X_START)
+                known_tiles += (
+                    list(self.grid.get_col(pos[0])[1:-1]) +
+                    list(self.grid.get_row(pos[1])) +
+                    [self.grid.get_tile(*pos)]
+                )
+            for tile in dict.fromkeys(known_tiles):
+                tile.rotate(PI * 0.5).flip(axis=RIGHT)
+            self.play(self.turbo.move_to_position(monster1_pos[0] + 1, monster1_pos[1], run_time=0.001))
+            wall_monsters = list(self.grid.monsters[2:])
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in wall_monsters], lag_ratio=0.1)
+            )
+            self.wait(1)
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_START) for monster in wall_monsters[::-1]], lag_ratio=0.1)
+            )
+            self.wait(1)
+
+            # Brute force the subproblem, which now costs a life for every column of the wall
+            def brute_force():
+                for col in quadrant_cols:
+                    if turbo.try_col(col):
+                        return
+                    turbo.move_to_col(mid_col)
+                    turbo.move_to_row(monster1_pos[1] - 1)
+                    turbo.move(RIGHT)
+                    turbo.move(DOWN)
+            turbo.move_speed = 10
+            brute_force()
+            self.wait(2)
 
         # Brute force the subproblem, placing monsters to force the most attempts
         def brute_force():
