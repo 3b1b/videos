@@ -3208,6 +3208,191 @@ class InductionProofIdea(InteractiveScene):
                 label.move_to([left_x + width / 2, bottom_y - gap - bottom_thickness - 0.12 * scale - label.get_height() / 2, 0])
 
 
+class MinLivesScaling(InteractiveScene):
+    start_n = 2
+    num_steps = 40
+    step_time = 0.4
+    step_gap = 0.13
+    growth_delay = 0.0
+    base_tile_size = 1.0
+    max_board_height = 5.0
+    board_left = -5
+    fade_stagger = 0.35
+    fade_drop = 1.0
+    brace_gap = 0.08
+    label_gap = 0.15
+    expression_color = YELLOW
+    expression_font_size = 60
+    stack_buff = 0.4
+    stack_gap = 0.6
+
+    def construct(self):
+        # Setup
+        self.board_time = 0.0
+        self.steps_done = 0
+        self.active = None
+        self.cur_size = self.get_tile_size(self.start_n)
+        self.cur_top = self.start_n * self.cur_size / 2
+        self.tiles = {}
+        for row in range(self.start_n):
+            for col in range(self.start_n - 1):
+                tile = self.make_tile(col, row, self.start_n)
+                tile.scale(self.cur_size).move_to(self.get_tile_center(col, row, self.cur_size, self.cur_top))
+                self.tiles[(col, row)] = tile
+        self.board = Group(*self.tiles.values())
+        self.add(*self.tiles.values())
+
+        self.brace_template = Brace(Line(DOWN, UP), LEFT, buff=0).center()
+        self.brace_thickness = self.brace_template.get_width()
+        self.brace = self.brace_template.copy().set_z_index(300)
+        self.size_label = Tex("N").set_z_index(300)
+        self.add(self.brace, self.size_label)
+        self.refresh_brace(self.start_n * self.cur_size)
+
+        board_controller = Mobject()
+        board_controller.add_updater(lambda m, dt: self.advance_board(dt))
+        self.add(board_controller)
+
+        randy = Randolph("pondering", flip_at_start=True)
+        randy.set_height(3.2).move_to(RIGHT * 3.4 + DOWN * 1.4)
+        randy.look_at(np.array([self.board_left + 2.5, 0, 0]))
+        self.add(randy)
+
+        # Randy considers the various options
+        n_expr = Tex(R"N", font_size=self.expression_font_size).set_color(self.expression_color)
+        sqrt_expr = Tex(R"\sqrt{N}", font_size=self.expression_font_size).set_color(self.expression_color)
+        log_expr = Tex(R"\log N", font_size=self.expression_font_size).set_color(self.expression_color)
+        stack = Group(n_expr, sqrt_expr, log_expr).arrange(DOWN, buff=self.stack_buff)
+        stack.next_to(randy, UP, buff=self.stack_gap).set_x(randy.get_x())
+        stack_center = stack.get_center().copy()
+        n_final = n_expr.get_center().copy()
+        n_expr.align_to(log_expr, DOWN)
+
+        self.play(Blink(randy))
+        self.wait(3)
+        self.play(Blink(randy))
+        self.wait(4.3)
+        self.play(Blink(randy))
+        self.play(
+            FadeIn(n_expr, shift=UP * 0.4, run_time=2),
+            randy.animate.look_at(n_expr.get_center())
+        )
+        self.wait(2)
+        self.play(
+            AnimationGroup(
+                n_expr.animate.move_to(n_final).set_color(WHITE),
+                FadeIn(sqrt_expr, shift=UP * 0.6),
+                FadeIn(log_expr, shift=UP * 0.3),
+                lag_ratio=0.6
+            )
+        )
+        self.play(Blink(randy))
+
+        # It looks down thoughtfully as the expressions fade to white
+        self.play(
+            randy.change("pondering", randy.get_center() + DOWN * 3 + LEFT * 0.5),
+            sqrt_expr.animate.set_color(WHITE),
+            log_expr.animate.set_color(WHITE),
+        )
+
+        # Keep staring down while the board keeps growing
+        self.play(Blink(randy))
+        self.wait(5)
+        self.play(Blink(randy))
+        self.wait(2)
+
+    def get_tile_size(self, n):
+        # The tiles keep their size until the board would be too tall, and then shrink to fit
+        return min(self.base_tile_size, self.max_board_height / n)
+
+    def get_tile_center(self, col, row, size, top, z=0.0):
+        # The center of a tile, where the board is pinned by its left edge and centered vertically
+        return np.array([self.board_left + (col + 0.5) * size, top - (row + 0.5) * size, z])
+
+    def make_tile(self, col, row, n):
+        # A tile at unit size, with the first and last rows showing their underside like TurboGrid does
+        is_finish = row == n - 1
+        tile = Tile(parity=(col + row) % 2, finish_line=is_finish)
+        if row == 0 or is_finish:
+            tile.rotate(PI * 0.5).flip(axis=RIGHT)
+        return tile
+
+    def advance_board(self, dt):
+        # Move the board's clock forward, finishing any steps that have been skipped over
+        self.board_time += dt
+        t = max(self.board_time - self.growth_delay, 0)
+        period = self.step_time + self.step_gap
+        k = min(int(t // period), self.num_steps)
+        while self.steps_done < k:
+            if self.active is None:
+                self.begin_step(self.steps_done)
+            self.apply_step(1.0)
+            self.end_step()
+        if k < self.num_steps:
+            if self.active is None:
+                self.begin_step(k)
+            self.apply_step(min((t - k * period) / self.step_time, 1.0))
+
+    def begin_step(self, k):
+        # Make the new tiles for going from n to n + 1: a new interior row, a new column, and a new bit of finish line
+        old_n = self.start_n + k
+        new_n = old_n + 1
+        finish_tiles = [self.tiles[(col, old_n - 1)] for col in range(old_n - 1)]
+        keys = [(col, old_n - 1) for col in range(old_n - 1)] + [(old_n - 1, row) for row in range(new_n)]
+        keys.sort(key=lambda key: (key[0] + 0.5) ** 2 + (key[1] + 0.5) ** 2)
+        fresh = []
+        for i, (col, row) in enumerate(keys):
+            tile = self.make_tile(col, row, new_n)
+            tile.scale(self.cur_size).move_to(self.get_tile_center(col, row, self.cur_size, self.cur_top))
+            tile.set_opacity(0)
+            delay = self.fade_stagger * i / max(len(keys) - 1, 1)
+            fresh.append((tile, col, row, delay))
+        self.board.add(*[item[0] for item in fresh])
+        self.add(*[item[0] for item in fresh])
+        self.active = dict(old_n=old_n, new_n=new_n, finish=finish_tiles, fresh=fresh)
+
+    def apply_step(self, alpha):
+        # Put the board in the state a given way through the current step
+        a = self.active
+        e = smooth(alpha)
+        size = interpolate(self.get_tile_size(a["old_n"]), self.get_tile_size(a["new_n"]), e)
+        n_eff = a["old_n"] + e
+        top = n_eff * size / 2
+        self.board.scale(size / self.cur_size, about_point=np.array([self.board_left, self.cur_top, 0]))
+        self.board.shift(UP * (top - self.cur_top))
+        self.cur_size, self.cur_top = size, top
+
+        for col, tile in enumerate(a["finish"]):
+            tile.move_to(self.get_tile_center(col, a["old_n"] - 1 + e, size, top))
+        fade_time = 1 - self.fade_stagger
+        for tile, col, row, delay in a["fresh"]:
+            fade = smooth(float(np.clip((alpha - delay) / fade_time, 0, 1)))
+            tile.set_opacity(fade)
+            tile.move_to(self.get_tile_center(col, row, size, top, z=(1 - fade) * self.fade_drop * size))
+        self.refresh_brace(n_eff * size)
+
+    def end_step(self):
+        # The old finish line has moved down a row, and the fresh tiles take the rest of the new positions
+        a = self.active
+        for col, tile in enumerate(a["finish"]):
+            self.tiles[(col, a["old_n"])] = tile
+        for tile, col, row, _ in a["fresh"]:
+            self.tiles[(col, row)] = tile
+        self.active = None
+        self.steps_done += 1
+
+    def refresh_brace(self, height):
+        # Stretch the brace to the board's current height and keep the N beside it
+        center_y = 0
+        left = self.board_left - self.brace_gap
+        self.brace.become(self.brace_template).stretch(height / 2, 1).move_to(
+            [left - self.brace_thickness / 2, center_y, 0]
+        )
+        self.size_label.move_to(
+            [left - self.brace_thickness - self.label_gap - self.size_label.get_width() / 2, center_y, 0]
+        )
+
+
 class RankArrow(VGroup):
     def __init__(
         self,
@@ -3673,7 +3858,7 @@ class Rankings(InteractiveScene):
             if new_rank is not None:
                 old_cell = row.cells[rank_col]
                 slash = Line(old_cell.get_corner(DL), old_cell.get_corner(UR))
-                slash.scale(1.3).set_stroke(self.slash_color, 1, 0)
+                slash.scale(1.3).set_stroke(self.slash_color, 2.5, 0)
                 new_cell = make_text(new_rank, self.new_rank_color)
                 place(new_cell, new_rank, rank_col, slot_y(slot), positions_all)
                 new_cell.shift(RIGHT * (rank_offset + self.rank_slide_in))
