@@ -1,4 +1,5 @@
 from manim_imports_ext import *
+import csv
 import random
 from scipy.spatial.transform import Slerp
 
@@ -1448,6 +1449,28 @@ class QuadrantExplorerPart2(TurboScene):
             )
             self.wait(2)
 
+            # Hide a monster in every column of the subproblem along a diagonal wall running down and to the right of the initial monster to the bottom of the board
+            if False:
+                wall = get_partial_monster_staircase(original_monster_pos[0] + 1, n - 2, original_monster_pos[1] + 1, n - 2)
+                for monster_pos in wall:
+                    new_monster = Monster(self.grid, *monster_pos).set_z_index(200)
+                    self.grid.monsters.add(new_monster)
+                    self.grid.monster_positions.append(monster_pos)
+                    self.grid.get_tile(*monster_pos).set_has_monster(True)
+                    self.add(new_monster)
+
+                # Brute force the subproblem, which now costs a life for every column of the wall
+                def brute_force():
+                    for col in range(original_monster_pos[0] + 1, n - 1):
+                        if turbo.try_col(col):
+                            return
+                        turbo.move_to_col(original_monster_pos[0])
+                        turbo.move_to_row(original_monster_pos[1] - 1)
+                        turbo.move(RIGHT)
+                        turbo.move(DOWN)
+                turbo.move_speed = 10
+                brute_force()
+
             # Hide a monster in every column of the subproblem but one near the end
             blocking_rows = [23, 27, 25, 30, 20, 28, 29, 22, 21, 24, 26]
             for i, row in enumerate(blocking_rows):
@@ -1748,6 +1771,41 @@ class QuadrantExplorerPart3(TurboScene):
         self.play(FadeOut(lower_half_rect))
         self.wait(2)
 
+        # Show the most adversarial case for the upper-left quadrant, a diagonal wall of monsters all the way down to the row of the initial monster
+        if False:
+            original_positions = list(self.grid.monster_positions)
+            wall = get_partial_monster_staircase(0, hardcoded_monsters[0][0] - 1, 1, hardcoded_monsters[0][1] - 1)
+            self.reset_grid(monster_positions=get_random_monster_positions(n, hardcoded_monsters=[hardcoded_monsters[0]] + wall))
+            monster = self.grid.get_monster(*hardcoded_monsters[0])
+            self.play(
+                self.grid.reveal_monster(*hardcoded_monsters[0]),
+                monster.animate_set_time(monster.X_START),
+                run_time=0.001
+            )
+            wall_monsters = list(self.grid.monsters[1:len(wall) + 1])
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in wall_monsters], lag_ratio=0.1)
+            )
+            self.wait(1)
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_START) for monster in wall_monsters[::-1]], lag_ratio=0.1)
+            )
+            self.wait(1)
+
+            # Brute force the upper-left quadrant, which now costs a life for every column of the wall
+            def brute_force():
+                for col in range(hardcoded_monsters[0][0] - 1):
+                    turbo.move_to_col(col)
+                    if turbo.move_to_row(hardcoded_monsters[0][1]):
+                        return
+            brute_force()
+            self.wait(2)
+
+            # Get underneath one of the monsters and go to the bottom
+            turbo.move_to_col(wall[-1][0])
+            turbo.move_to_row(n - 1)
+            self.wait(1)
+
         # Try to brute force the upper-left quadrant
         def brute_force():
             for col in range(hardcoded_monsters[0][0] - 1):
@@ -1960,6 +2018,46 @@ class BinarySearchIntroduction(TurboScene):
             TransformMatchingShapes(label, new_label, run_time=1)
         )
         self.wait(2)
+
+        # Show the most adversarial case for the subproblem, a diagonal wall of monsters all the way down to the bottom of the board
+        if False:
+            wall = get_partial_monster_staircase(monster1_pos[0] + 1, n - 2, monster1_pos[1] + 1, n - 2)
+            self.reset_grid(monster_positions=[monster1_pos, monster2_pos] + wall)
+            self.add(quadrant_box, new_brace, new_label)
+            known_tiles = []
+            for pos in [monster1_pos, monster2_pos]:
+                monster = self.grid.get_monster(*pos)
+                monster.set_time(monster.X_START)
+                known_tiles += (
+                    list(self.grid.get_col(pos[0])[1:-1]) +
+                    list(self.grid.get_row(pos[1])) +
+                    [self.grid.get_tile(*pos)]
+                )
+            for tile in dict.fromkeys(known_tiles):
+                tile.rotate(PI * 0.5).flip(axis=RIGHT)
+            self.play(self.turbo.move_to_position(monster1_pos[0] + 1, monster1_pos[1], run_time=0.001))
+            wall_monsters = list(self.grid.monsters[2:])
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_END) for monster in wall_monsters], lag_ratio=0.1)
+            )
+            self.wait(1)
+            self.play(
+                AnimationGroup(*[monster.animate_set_time(monster.BOB_START) for monster in wall_monsters[::-1]], lag_ratio=0.1)
+            )
+            self.wait(1)
+
+            # Brute force the subproblem, which now costs a life for every column of the wall
+            def brute_force():
+                for col in quadrant_cols:
+                    if turbo.try_col(col):
+                        return
+                    turbo.move_to_col(mid_col)
+                    turbo.move_to_row(monster1_pos[1] - 1)
+                    turbo.move(RIGHT)
+                    turbo.move(DOWN)
+            turbo.move_speed = 10
+            brute_force()
+            self.wait(2)
 
         # Brute force the subproblem, placing monsters to force the most attempts
         def brute_force():
@@ -3108,6 +3206,821 @@ class InductionProofIdea(InteractiveScene):
                 label.move_to([left_x - gap - left_thickness - 0.12 * scale - label.get_width() / 2, top_y - height / 2, 0])
             else:
                 label.move_to([left_x + width / 2, bottom_y - gap - bottom_thickness - 0.12 * scale - label.get_height() / 2, 0])
+
+
+class MinLivesScaling(InteractiveScene):
+    start_n = 2
+    num_steps = 40
+    step_time = 0.4
+    step_gap = 0.13
+    growth_delay = 0.0
+    base_tile_size = 1.0
+    max_board_height = 5.0
+    board_left = -5
+    fade_stagger = 0.35
+    fade_drop = 1.0
+    brace_gap = 0.08
+    label_gap = 0.15
+    expression_color = YELLOW
+    expression_font_size = 60
+    stack_buff = 0.4
+    stack_gap = 0.6
+
+    def construct(self):
+        # Setup
+        self.board_time = 0.0
+        self.steps_done = 0
+        self.active = None
+        self.cur_size = self.get_tile_size(self.start_n)
+        self.cur_top = self.start_n * self.cur_size / 2
+        self.tiles = {}
+        for row in range(self.start_n):
+            for col in range(self.start_n - 1):
+                tile = self.make_tile(col, row, self.start_n)
+                tile.scale(self.cur_size).move_to(self.get_tile_center(col, row, self.cur_size, self.cur_top))
+                self.tiles[(col, row)] = tile
+        self.board = Group(*self.tiles.values())
+        self.add(*self.tiles.values())
+
+        self.brace_template = Brace(Line(DOWN, UP), LEFT, buff=0).center()
+        self.brace_thickness = self.brace_template.get_width()
+        self.brace = self.brace_template.copy().set_z_index(300)
+        self.size_label = Tex("N").set_z_index(300)
+        self.add(self.brace, self.size_label)
+        self.refresh_brace(self.start_n * self.cur_size)
+
+        board_controller = Mobject()
+        board_controller.add_updater(lambda m, dt: self.advance_board(dt))
+        self.add(board_controller)
+
+        randy = Randolph("pondering", flip_at_start=True)
+        randy.set_height(3.2).move_to(RIGHT * 3.4 + DOWN * 1.4)
+        randy.look_at(np.array([self.board_left + 2.5, 0, 0]))
+        self.add(randy)
+
+        # Randy considers the various options
+        n_expr = Tex(R"N", font_size=self.expression_font_size).set_color(self.expression_color)
+        sqrt_expr = Tex(R"\sqrt{N}", font_size=self.expression_font_size).set_color(self.expression_color)
+        log_expr = Tex(R"\log N", font_size=self.expression_font_size).set_color(self.expression_color)
+        stack = Group(n_expr, sqrt_expr, log_expr).arrange(DOWN, buff=self.stack_buff)
+        stack.next_to(randy, UP, buff=self.stack_gap).set_x(randy.get_x())
+        stack_center = stack.get_center().copy()
+        n_final = n_expr.get_center().copy()
+        n_expr.align_to(log_expr, DOWN)
+
+        self.play(Blink(randy))
+        self.wait(3)
+        self.play(Blink(randy))
+        self.wait(4.3)
+        self.play(Blink(randy))
+        self.play(
+            FadeIn(n_expr, shift=UP * 0.4, run_time=2),
+            randy.animate.look_at(n_expr.get_center())
+        )
+        self.wait(2)
+        self.play(
+            AnimationGroup(
+                n_expr.animate.move_to(n_final).set_color(WHITE),
+                FadeIn(sqrt_expr, shift=UP * 0.6),
+                FadeIn(log_expr, shift=UP * 0.3),
+                lag_ratio=0.6
+            )
+        )
+        self.play(Blink(randy))
+
+        # It looks down thoughtfully as the expressions fade to white
+        self.play(
+            randy.change("pondering", randy.get_center() + DOWN * 3 + LEFT * 0.5),
+            sqrt_expr.animate.set_color(WHITE),
+            log_expr.animate.set_color(WHITE),
+        )
+
+        # Keep staring down while the board keeps growing
+        self.play(Blink(randy))
+        self.wait(5)
+        self.play(Blink(randy))
+        self.wait(2)
+
+    def get_tile_size(self, n):
+        # The tiles keep their size until the board would be too tall, and then shrink to fit
+        return min(self.base_tile_size, self.max_board_height / n)
+
+    def get_tile_center(self, col, row, size, top, z=0.0):
+        # The center of a tile, where the board is pinned by its left edge and centered vertically
+        return np.array([self.board_left + (col + 0.5) * size, top - (row + 0.5) * size, z])
+
+    def make_tile(self, col, row, n):
+        # A tile at unit size, with the first and last rows showing their underside like TurboGrid does
+        is_finish = row == n - 1
+        tile = Tile(parity=(col + row) % 2, finish_line=is_finish)
+        if row == 0 or is_finish:
+            tile.rotate(PI * 0.5).flip(axis=RIGHT)
+        return tile
+
+    def advance_board(self, dt):
+        # Move the board's clock forward, finishing any steps that have been skipped over
+        self.board_time += dt
+        t = max(self.board_time - self.growth_delay, 0)
+        period = self.step_time + self.step_gap
+        k = min(int(t // period), self.num_steps)
+        while self.steps_done < k:
+            if self.active is None:
+                self.begin_step(self.steps_done)
+            self.apply_step(1.0)
+            self.end_step()
+        if k < self.num_steps:
+            if self.active is None:
+                self.begin_step(k)
+            self.apply_step(min((t - k * period) / self.step_time, 1.0))
+
+    def begin_step(self, k):
+        # Make the new tiles for going from n to n + 1: a new interior row, a new column, and a new bit of finish line
+        old_n = self.start_n + k
+        new_n = old_n + 1
+        finish_tiles = [self.tiles[(col, old_n - 1)] for col in range(old_n - 1)]
+        keys = [(col, old_n - 1) for col in range(old_n - 1)] + [(old_n - 1, row) for row in range(new_n)]
+        keys.sort(key=lambda key: (key[0] + 0.5) ** 2 + (key[1] + 0.5) ** 2)
+        fresh = []
+        for i, (col, row) in enumerate(keys):
+            tile = self.make_tile(col, row, new_n)
+            tile.scale(self.cur_size).move_to(self.get_tile_center(col, row, self.cur_size, self.cur_top))
+            tile.set_opacity(0)
+            delay = self.fade_stagger * i / max(len(keys) - 1, 1)
+            fresh.append((tile, col, row, delay))
+        self.board.add(*[item[0] for item in fresh])
+        self.add(*[item[0] for item in fresh])
+        self.active = dict(old_n=old_n, new_n=new_n, finish=finish_tiles, fresh=fresh)
+
+    def apply_step(self, alpha):
+        # Put the board in the state a given way through the current step
+        a = self.active
+        e = smooth(alpha)
+        size = interpolate(self.get_tile_size(a["old_n"]), self.get_tile_size(a["new_n"]), e)
+        n_eff = a["old_n"] + e
+        top = n_eff * size / 2
+        self.board.scale(size / self.cur_size, about_point=np.array([self.board_left, self.cur_top, 0]))
+        self.board.shift(UP * (top - self.cur_top))
+        self.cur_size, self.cur_top = size, top
+
+        for col, tile in enumerate(a["finish"]):
+            tile.move_to(self.get_tile_center(col, a["old_n"] - 1 + e, size, top))
+        fade_time = 1 - self.fade_stagger
+        for tile, col, row, delay in a["fresh"]:
+            fade = smooth(float(np.clip((alpha - delay) / fade_time, 0, 1)))
+            tile.set_opacity(fade)
+            tile.move_to(self.get_tile_center(col, row, size, top, z=(1 - fade) * self.fade_drop * size))
+        self.refresh_brace(n_eff * size)
+
+    def end_step(self):
+        # The old finish line has moved down a row, and the fresh tiles take the rest of the new positions
+        a = self.active
+        for col, tile in enumerate(a["finish"]):
+            self.tiles[(col, a["old_n"])] = tile
+        for tile, col, row, _ in a["fresh"]:
+            self.tiles[(col, row)] = tile
+        self.active = None
+        self.steps_done += 1
+
+    def refresh_brace(self, height):
+        # Stretch the brace to the board's current height and keep the N beside it
+        center_y = 0
+        left = self.board_left - self.brace_gap
+        self.brace.become(self.brace_template).stretch(height / 2, 1).move_to(
+            [left - self.brace_thickness / 2, center_y, 0]
+        )
+        self.size_label.move_to(
+            [left - self.brace_thickness - self.label_gap - self.size_label.get_width() / 2, center_y, 0]
+        )
+
+
+class RankArrow(VGroup):
+    def __init__(
+        self,
+        tip_x,
+        start_y,
+        end_y,
+        bulge,
+        color=YELLOW,
+        num_segments=32,
+        stroke_width=3,
+        tip_length=0.14,
+        tip_width=0.12,
+        min_opacity=0.0,
+        **kwargs
+    ):
+        super().__init__(**kwargs)
+        body_x = tip_x - tip_length
+        self.p0 = np.array([body_x, start_y, 0.0])
+        self.p1 = np.array([body_x - bulge, start_y, 0.0])
+        self.p2 = np.array([body_x - bulge, end_y, 0.0])
+        self.p3 = np.array([body_x, end_y, 0.0])
+        self.arrow_color = color
+        self.num_segments = num_segments
+        self.arrow_stroke_width = stroke_width
+        self.tip_length = tip_length
+        self.tip_width = tip_width
+        self.min_opacity = min_opacity
+        self.body = VMobject()
+        self.tip = VMobject()
+        self.add(self.body, self.tip)
+        self.set_progress(0, 1)
+
+    @staticmethod
+    def progress_for_alpha(alpha):
+        # The curve's height is smoothstep(progress), so this makes the head's height equal alpha
+        alpha = float(np.clip(alpha, 0, 1))
+        return 0.5 - math.sin(math.asin(1 - 2 * alpha) / 3)
+
+    def point_at(self, t):
+        return (
+            (1 - t) ** 3 * self.p0
+            + 3 * (1 - t) ** 2 * t * self.p1
+            + 3 * (1 - t) * t ** 2 * self.p2
+            + t ** 3 * self.p3
+        )
+
+    def velocity_at(self, t):
+        return (
+            3 * (1 - t) ** 2 * (self.p1 - self.p0)
+            + 6 * (1 - t) * t * (self.p2 - self.p1)
+            + 3 * t ** 2 * (self.p3 - self.p2)
+        )
+
+    def get_opacity_at(self, t):
+        return self.min_opacity + (1 - self.min_opacity) * t
+
+    def set_progress(self, progress, strength=1):
+        progress = float(np.clip(progress, 0, 1))
+        if progress < 1e-3 or strength <= 0:
+            if self.body.has_points():
+                self.body.set_stroke(opacity=0)
+            if self.tip.has_points():
+                self.tip.set_fill(opacity=0)
+            return self
+        m = self.num_segments
+        ts = progress * np.arange(m + 1) / m
+        points = []
+        for j in range(m):
+            start = self.point_at(ts[j])
+            end = self.point_at(ts[j + 1])
+            middle = self.point_at(0.5 * (ts[j] + ts[j + 1]))
+            points.append(start)
+            points.append(2 * middle - 0.5 * (start + end))
+        points.append(self.point_at(ts[-1]))
+        self.body.set_points(np.array(points))
+        point_ts = progress * np.arange(2 * m + 1) / (2 * m)
+        opacities = np.array([self.get_opacity_at(t) for t in point_ts]) * strength
+        self.body.set_stroke(self.arrow_color, self.arrow_stroke_width, opacity=opacities)
+        self.body.set_fill(opacity=0)
+
+        head = self.point_at(progress)
+        direction = self.velocity_at(progress)
+        direction = direction / max(np.linalg.norm(direction), 1e-8)
+        normal = np.array([-direction[1], direction[0], 0.0])
+        apex = head + direction * self.tip_length
+        corner1 = head + normal * self.tip_width / 2
+        corner2 = head - normal * self.tip_width / 2
+        self.tip.set_points_as_corners([apex, corner1, corner2, apex])
+        self.tip.set_fill(self.arrow_color, opacity=self.get_opacity_at(progress) * strength)
+        self.tip.set_stroke(width=0)
+        return self
+
+
+class Rankings(InteractiveScene):
+    csv_name = "2024_imo_results.csv"
+    highlighted_countries = [
+        "Mexico",
+        "Belarus",
+        "People's Republic of China",
+        "Republic of Korea",
+    ]
+    left_aligned_columns = ["Leader", "Deputy Leader"]
+    filtered_out_columns = ["Points", "P1", "P2", "P3", "P4", "P6"]
+    arrow_color = YELLOW
+    new_rank_color = BLACK
+    slash_color = RED
+    outline_color = YELLOW
+    dimmed_opacity = 0.1
+    grey_color = GREY_B
+    grey_opacity = 0.6
+    num_shown_rows = 30
+    chart_height_fraction = 0.78
+    arrow_tip_gap = 0.04
+    rank_gap_ratio = 0.4
+    rank_slide_in = 0.6
+    dots_slot = 31.2
+    focus_margin = 0.12
+    fade_start_slot = 24
+    fade_end_slot = 30.5
+    tail_gap_slots = 3.5
+    side_gutter = 1.0
+    text_margin = 0.3
+    min_column_gap = 0.12
+    flag_height_ratio = 0.7
+    flag_aspect_ratio = 1.5
+    flags_directory = "flags"
+    rect_stroke_width = 1.5
+    text_height_ratio = 0.85
+
+    country_codes = {
+        "United States of America": "us",
+        "People's Republic of China": "cn",
+        "Republic of Korea": "kr",
+        "India": "in",
+        "Belarus": "by",
+        "Singapore": "sg",
+        "United Kingdom": "gb",
+        "Hungary": "hu",
+        "Poland": "pl",
+        "Türkiye": "tr",
+        "Taiwan": "tw",
+        "Romania": "ro",
+        "Bosnia and Herzegovina": "ba",
+        "Italy": "it",
+        "Japan": "jp",
+        "Israel": "il",
+        "Mongolia": "mn",
+        "Hong Kong": "hk",
+        "Islamic Republic of Iran": "ir",
+        "Brazil": "br",
+        "France": "fr",
+        "Serbia": "rs",
+        "Canada": "ca",
+        "Mexico": "mx",
+        "Austria": "at",
+        "Kazakhstan": "kz",
+        "Bulgaria": "bg",
+        "Greece": "gr",
+        "Kyrgyzstan": "kg",
+        "Peru": "pe",
+        "Germany": "de",
+        "New Zealand": "nz",
+        "Malaysia": "my",
+        "Vietnam": "vn",
+        "Croatia": "hr",
+        "Slovakia": "sk",
+        "Thailand": "th",
+        "Armenia": "am",
+        "Australia": "au",
+        "Ukraine": "ua",
+        "Indonesia": "id",
+        "Saudi Arabia": "sa",
+        "Uzbekistan": "uz",
+        "Netherlands": "nl",
+        "Georgia": "ge",
+        "North Macedonia": "mk",
+        "Turkmenistan": "tm",
+        "Switzerland": "ch",
+        "Czech Republic": "cz",
+        "Philippines": "ph",
+        "Sweden": "se",
+        "Lithuania": "lt",
+        "South Africa": "za",
+        "Slovenia": "si",
+        "Estonia": "ee",
+        "Argentina": "ar",
+        "Cyprus": "cy",
+        "Denmark": "dk",
+        "Colombia": "co",
+        "Latvia": "lv",
+        "Algeria": "dz",
+        "Finland": "fi",
+        "Norway": "no",
+        "Republic of Moldova": "md",
+        "Bangladesh": "bd",
+        "Costa Rica": "cr",
+        "Belgium": "be",
+        "Spain": "es",
+        "Tajikistan": "tj",
+        "Sri Lanka": "lk",
+        "Portugal": "pt",
+        "Cuba": "cu",
+        "Ireland": "ie",
+        "Tunisia": "tn",
+        "Azerbaijan": "az",
+        "Pakistan": "pk",
+        "Syria": "sy",
+        "Luxembourg": "lu",
+        "Macau": "mo",
+        "Albania": "al",
+        "Iraq": "iq",
+        "Kosovo": "xk",
+        "Uruguay": "uy",
+        "Ecuador": "ec",
+        "Dominican Republic": "do",
+        "Rwanda": "rw",
+        "Trinidad and Tobago": "tt",
+        "Iceland": "is",
+        "Myanmar": "mm",
+        "Nepal": "np",
+        "Bolivia": "bo",
+        "Uganda": "ug",
+        "Paraguay": "py",
+        "Ivory Coast": "ci",
+        "Puerto Rico": "pr",
+        "Chile": "cl",
+        "El Salvador": "sv",
+        "Nicaragua": "ni",
+        "Botswana": "bw",
+        "Liechtenstein": "li",
+        "Venezuela": "ve",
+        "Panama": "pa",
+        "Bhutan": "bt",
+        "Kenya": "ke",
+        "Ghana": "gh",
+        "Oman": "om",
+        "Honduras": "hn",
+        "United Arab Emirates": "ae",
+    }
+
+    def get_search_directories(self):
+        directories = []
+        try:
+            directories.append(os.path.dirname(os.path.abspath(__file__)))
+        except NameError:
+            pass
+        directories += [
+            os.getcwd(),
+            os.path.dirname(manim_config.file_writer.output_directory),
+            SPRITES_DIRECTORY,
+        ]
+        return directories
+
+    def get_flag_path(self, country):
+        code = self.country_codes[country]
+        directories = self.get_search_directories()
+        for directory in directories:
+            path = os.path.join(directory, self.flags_directory, code + ".png")
+            if os.path.isfile(path):
+                return path
+        raise FileNotFoundError(
+            f"Could not find {self.flags_directory}/{code}.png for {country}; looked in: "
+            + ", ".join(directories)
+        )
+
+    def load_results(self):
+        directories = self.get_search_directories()
+        for directory in directories:
+            path = os.path.join(directory, self.csv_name)
+            if os.path.isfile(path):
+                with open(path, newline="", encoding="utf-8-sig") as f:
+                    rows = [row for row in csv.reader(f) if row]
+                return rows[0], rows[1:]
+        raise FileNotFoundError(
+            f"Could not find {self.csv_name}; looked in: " + ", ".join(directories)
+        )
+
+    def construct(self):
+        header, data = self.load_results()
+        n = len(data)
+        num_cols = len(header)
+        col = {name: i for i, name in enumerate(header)}
+        left_aligned = {col[name] for name in self.left_aligned_columns}
+        filtered_out = {col[name] for name in self.filtered_out_columns}
+        rank_col = col["Rank"]
+
+        num_shown = min(self.num_shown_rows, n)
+        chart_height = FRAME_HEIGHT * self.chart_height_fraction
+        top_y = chart_height / 2
+        rect_left = -FRAME_WIDTH / 2 + self.side_gutter
+        rect_right = FRAME_WIDTH / 2 - self.side_gutter
+        rect_width = rect_right - rect_left
+        rect_center_x = (rect_left + rect_right) / 2
+        slot_height = chart_height / (num_shown + 1)
+        frame = self.camera.frame
+
+        def slot_y(slot):
+            return top_y - (slot + 0.5) * slot_height
+
+        def slot_of(y):
+            return (top_y - y) / slot_height - 0.5
+
+        def fade_at(slot):
+            span = self.fade_end_slot - self.fade_start_slot
+            return float(np.clip((self.fade_end_slot - slot) / span, 0, 1))
+
+        # Work out the order when sorting by problem 5
+        p5 = [int(row[col["P5"]]) for row in data]
+        order = sorted(range(n), key=lambda r: (-p5[r], r))
+        new_slot = [0] * n
+        for position, r in enumerate(order):
+            new_slot[r] = position + 1
+        rank5 = [1 + sum(1 for value in p5 if value > p5[r]) for r in range(n)]
+
+        names = [row[col["Country"]] for row in data]
+        arrow_rows = [names.index(name) for name in self.highlighted_countries]
+        max_slot = max(new_slot[r] for r in arrow_rows)
+        target_slot = list(new_slot)
+        pinned = [False] * n
+        tail_rows = sorted((r for r in arrow_rows if new_slot[r] > num_shown), key=lambda r: new_slot[r])
+        for index, r in enumerate(tail_rows):
+            target_slot[r] = num_shown + self.tail_gap_slots + index
+            pinned[r] = True
+        start_opacity = [fade_at(r + 1) for r in range(n)]
+        end_opacity = [1.0 if pinned[r] else fade_at(target_slot[r]) for r in range(n)]
+        camera_dy = 0.0
+        if tail_rows:
+            lowest = slot_y(target_slot[tail_rows[-1]]) - slot_height / 2
+            camera_dy = min(0.0, lowest - self.focus_margin + FRAME_HEIGHT / 2)
+
+        # Text helpers
+        text_cache = {}
+        ref_cap = Text("H", font_size=48).get_height()
+        ref_full = Text("Hg", font_size=48).get_height()
+        text_scale = self.text_height_ratio * slot_height / ref_full
+        cap_height = ref_cap * text_scale
+        descent = (ref_full - ref_cap) * text_scale
+        descenders = set("gjpqy,;çęąșțşţ")
+
+        def make_text(string, color):
+            if not string:
+                return None
+            if string not in text_cache:
+                text_cache[string] = Text(string, font_size=48).scale(text_scale)
+            return text_cache[string].copy().set_color(color)
+
+        country_col = col["Country"]
+        header_cells = [make_text(name, WHITE) for name in header]
+        data_cells = [
+            [None if c == country_col else make_text(value, BLACK) for c, value in enumerate(row)]
+            for row in data
+        ]
+        flag_height = self.flag_height_ratio * slot_height
+        flag_width = flag_height * self.flag_aspect_ratio
+        for r, row in enumerate(data):
+            flag = ImageMobject(self.get_flag_path(row[country_col]))
+            flag.set_width(flag_width, stretch=True)
+            flag.set_height(flag_height, stretch=True)
+            data_cells[r][country_col] = flag
+
+        def get_number_width():
+            return max(data_cells[r][rank_col].get_width() for r in range(n))
+
+        def get_widths():
+            result = []
+            for c in range(num_cols):
+                cells = [header_cells[c]] + [data_cells[r][c] for r in range(n)]
+                result.append(max(cell.get_width() for cell in cells if cell is not None))
+            number_width = get_number_width()
+            result[rank_col] = max(result[rank_col], number_width * (2 + self.rank_gap_ratio))
+            return result
+
+        left = rect_left + self.text_margin
+        right = rect_right - self.text_margin
+        widths = get_widths()
+        min_gaps = (num_cols - 1) * self.min_column_gap
+        if sum(widths) + min_gaps > right - left:
+            fixed = widths[country_col]
+            factor = (right - left - min_gaps - fixed) / (sum(widths) - fixed)
+            for cell in header_cells + [cell for cells in data_cells for cell in cells]:
+                if cell is not None and not isinstance(cell, ImageMobject):
+                    cell.scale(factor)
+            cap_height *= factor
+            descent *= factor
+            text_scale *= factor
+            text_cache.clear()
+            widths = get_widths()
+
+        def column_positions(active):
+            active = list(active)
+            gap = (right - left - sum(widths[c] for c in active)) / (len(active) - 1)
+            positions = {}
+            x = left
+            for c in active:
+                positions[c] = x
+                x += widths[c] + gap
+            return positions
+
+        def place(cell, string, c, y, positions):
+            bottom = y - cap_height / 2
+            if any(ch in descenders for ch in string):
+                bottom -= descent
+            if c in left_aligned:
+                cell.move_to([positions[c], bottom, 0], DL)
+            else:
+                cell.move_to([positions[c] + widths[c] / 2, bottom, 0], DOWN)
+
+        positions_all = column_positions(range(num_cols))
+
+        number_width = get_number_width()
+        rank_center = positions_all[rank_col] + widths[rank_col] / 2
+        rank_offset = number_width * (1 + self.rank_gap_ratio) / 2
+        runs = []
+        for c in sorted(filtered_out):
+            if runs and runs[-1][-1] == c - 1:
+                runs[-1].append(c)
+            else:
+                runs.append([c])
+        column_gap = positions_all[1] - positions_all[0] - widths[0]
+
+        def apply_extras(row):
+            for grey_rect in row.grey_rects:
+                grey_rect.set_fill(opacity=self.grey_opacity * row.grey_amount * row.level)
+            if row.slash is not None:
+                row.slash.set_stroke(opacity=row.slash_amount * row.level)
+                row.rank5_cell.set_opacity(row.new_amount * row.level)
+
+        def set_row_opacity(row, level):
+            row.level = level
+            row.set_opacity(level)
+            apply_extras(row)
+
+        def make_row(fill_color, cells, strings, slot, new_rank=None):
+            rect = Rectangle(width=rect_width, height=slot_height)
+            rect.set_fill(fill_color, 1).set_stroke(WHITE, self.rect_stroke_width)
+            rect.move_to([rect_center_x, slot_y(slot), 0])
+            row = Group(rect)
+            row.cells = dict()
+            row.grey_rects = []
+            row.slash = None
+            row.rank5_cell = None
+            row.level = 1.0
+            row.grey_amount = 0.0
+            row.slash_amount = 0.0
+            row.new_amount = 0.0
+            for c, (cell, string) in enumerate(zip(cells, strings)):
+                if cell is None:
+                    continue
+                if isinstance(cell, ImageMobject):
+                    cell.move_to([positions_all[c] + widths[c] / 2, slot_y(slot), 0])
+                else:
+                    place(cell, string, c, slot_y(slot), positions_all)
+                row.add(cell)
+                row.cells[c] = cell
+            for run in runs:
+                run_left = positions_all[run[0]] - column_gap / 2
+                run_right = positions_all[run[-1]] + widths[run[-1]] + column_gap / 2
+                grey_rect = Rectangle(width=run_right - run_left, height=slot_height)
+                grey_rect.set_fill(self.grey_color, 0).set_stroke(width=0)
+                grey_rect.move_to([(run_left + run_right) / 2, slot_y(slot), 0])
+                row.add(grey_rect)
+                row.grey_rects.append(grey_rect)
+            if new_rank is not None:
+                old_cell = row.cells[rank_col]
+                slash = Line(old_cell.get_corner(DL), old_cell.get_corner(UR))
+                slash.scale(1.3).set_stroke(self.slash_color, 2.5, 0)
+                new_cell = make_text(new_rank, self.new_rank_color)
+                place(new_cell, new_rank, rank_col, slot_y(slot), positions_all)
+                new_cell.shift(RIGHT * (rank_offset + self.rank_slide_in))
+                new_cell.set_opacity(0)
+                row.add(slash, new_cell)
+                row.slash = slash
+                row.rank5_cell = new_cell
+            set_row_opacity(row, 1.0)
+            return row
+
+        header_row = make_row(BLACK, header_cells, header, 0)
+        header_row.set_z_index(1000)
+        header_cover = Rectangle(width=FRAME_WIDTH + 1, height=3)
+        header_cover.set_fill(rgb_to_color(self.camera.background_rgba[:3]), 1).set_stroke(width=0)
+        header_cover.move_to([0, top_y + 0.015 + 1.5, 0]).set_z_index(2500)
+        self.add(header_cover)
+        rows = []
+        for r in range(n):
+            fill_color = interpolate_color(TEAL_A, TEAL_E, min(r / (max_slot - 1), 1))
+            row = make_row(fill_color, data_cells[r], data[r], r + 1, str(rank5[r]))
+            row.set_z_index(abs(target_slot[r] - (r + 1)))
+            set_row_opacity(row, start_opacity[r])
+            rows.append(row)
+        all_rows = [header_row, *rows]
+        shown_rows = [header_row] + [row for r, row in enumerate(rows) if start_opacity[r] > 0]
+        self.add(*[row for r, row in enumerate(rows) if start_opacity[r] == 0])
+
+        dots = VGroup(*[Dot(radius=slot_height * 0.22) for _ in range(3)])
+        dots.arrange(DOWN, buff=slot_height * 0.4)
+        dots.move_to([rect_center_x, slot_y(self.dots_slot), 0]).set_z_index(1500)
+
+        # Fade in all of the rows one by one
+        self.play(
+            LaggedStart(
+                *[FadeIn(row) for row in shown_rows],
+                FadeIn(dots),
+                lag_ratio=0.03,
+                run_time=4
+            )
+        )
+        self.wait(1)
+
+        # Grey out every column except problem 5
+        def grey_update(_, alpha):
+            for row in all_rows:
+                row.grey_amount = alpha
+                if row.level > 0:
+                    apply_extras(row)
+
+        self.play(UpdateFromAlphaFunc(Mobject(), grey_update, run_time=1.5))
+        self.wait(1)
+
+        # Sort by problem 5: cross out the old ranks, slide them over and bring in the new ones
+        arrows = []
+        for i, r in enumerate(arrow_rows):
+            y0, y1 = slot_y(r + 1), slot_y(target_slot[r])
+            bulge = float(np.clip(0.15 * abs(y1 - y0), 0.25, 0.8))
+            arrow = RankArrow(rect_left - self.arrow_tip_gap, y0, y1, bulge, color=self.arrow_color)
+            arrow.set_z_index(2000)
+            arrows.append(arrow)
+        self.add(*arrows)
+
+        def get_pan(dy, run_time):
+            pan_state = {"alpha": 0}
+
+            def pan_update(_, alpha):
+                delta = alpha - pan_state["alpha"]
+                pan_state["alpha"] = alpha
+                for mob in (frame, header_row, header_cover):
+                    mob.shift(UP * dy * delta)
+
+            return UpdateFromAlphaFunc(Mobject(), pan_update, run_time=run_time)
+
+        dys = [slot_y(target_slot[r]) - slot_y(r + 1) for r in range(n)]
+        sort_state = {"alpha": 0, "old": 0, "new": 0}
+        last_opacity = list(start_opacity)
+
+        def ramp(alpha, start, end):
+            return smooth(float(np.clip((alpha - start) / (end - start), 0, 1)))
+
+        def sort_update(_, alpha):
+            delta = alpha - sort_state["alpha"]
+            sort_state["alpha"] = alpha
+            slash_progress = ramp(alpha, 0.0, 0.2)
+            old_progress = ramp(alpha, 0.1, 0.6)
+            new_progress = ramp(alpha, 0.3, 0.8)
+            old_delta = old_progress - sort_state["old"]
+            new_delta = new_progress - sort_state["new"]
+            sort_state["old"] = old_progress
+            sort_state["new"] = new_progress
+            for r, row in enumerate(rows):
+                if delta != 0 and dys[r] != 0:
+                    row.shift(UP * dys[r] * delta)
+                if old_delta != 0:
+                    row.cells[rank_col].shift(LEFT * rank_offset * old_delta)
+                    row.slash.shift(LEFT * rank_offset * old_delta)
+                if new_delta != 0:
+                    row.rank5_cell.shift(LEFT * self.rank_slide_in * new_delta)
+                if pinned[r]:
+                    v = 1.0
+                else:
+                    v = fade_at(slot_of(slot_y(r + 1) + dys[r] * alpha))
+                if v == 0 and last_opacity[r] == 0:
+                    continue
+                if v != last_opacity[r]:
+                    set_row_opacity(row, v)
+                    last_opacity[r] = v
+                row.slash_amount = slash_progress
+                row.new_amount = new_progress
+                apply_extras(row)
+            for arrow in arrows:
+                arrow.set_progress(RankArrow.progress_for_alpha(alpha), 1)
+            if delta != 0:
+                for mob in (frame, header_row, header_cover):
+                    mob.shift(UP * camera_dy * delta)
+
+        self.play(UpdateFromAlphaFunc(Mobject(), sort_update, run_time=5))
+        self.wait(1)
+
+        # Highlight each of the countries in turn
+        outlines = []
+        for r in arrow_rows:
+            outline = Rectangle(width=number_width + 0.1, height=slot_height * 0.95)
+            outline.set_fill(opacity=0).set_stroke(self.outline_color, 3, 0)
+            outline.move_to([rank_center + rank_offset, slot_y(target_slot[r]), 0])
+            outline.set_z_index(2100)
+            outlines.append(outline)
+        self.add(*outlines)
+
+        row_strength = [1.0] * n
+        arrow_strength = [1.0] * len(arrows)
+
+        def highlight(i):
+            start_rows = list(row_strength)
+            start_arrows = list(arrow_strength)
+            end_rows = [1.0 if r == arrow_rows[i] else self.dimmed_opacity for r in range(n)]
+            end_arrows = [1.0 if j == i else self.dimmed_opacity for j in range(len(arrows))]
+            row_strength[:] = end_rows
+            arrow_strength[:] = end_arrows
+
+            def update(_, alpha):
+                for r, row in enumerate(rows):
+                    if end_opacity[r] > 0 and start_rows[r] != end_rows[r]:
+                        strength = interpolate(start_rows[r], end_rows[r], alpha)
+                        set_row_opacity(row, strength * end_opacity[r])
+                for j, arrow in enumerate(arrows):
+                    if start_arrows[j] != end_arrows[j]:
+                        arrow.set_progress(1, interpolate(start_arrows[j], end_arrows[j], alpha))
+                if i > 0:
+                    outlines[i - 1].set_stroke(opacity=1 - alpha)
+                outlines[i].set_stroke(opacity=alpha)
+
+            return UpdateFromAlphaFunc(Mobject(), update, run_time=1)
+
+        camera_down = camera_dy != 0
+        for i in range(len(arrows)):
+            wants_down = camera_dy != 0 and pinned[arrow_rows[i]]
+            if wants_down != camera_down:
+                self.play(get_pan(camera_dy if wants_down else -camera_dy, 1.5))
+                camera_down = wants_down
+            self.play(highlight(i))
+            self.wait(2)
 
 
 class SubproblemNumRowsSequence(InteractiveScene):
